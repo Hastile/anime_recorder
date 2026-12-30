@@ -192,6 +192,9 @@ def test_browser_launch_offscreen_but_mixer_visible(tmp_path):
     ctl._launch("about:blank")
     args = ctl._pw.chromium.launch_persistent_context.call_args[1]["args"]
     assert f"--window-position={OFFSCREEN_POSITION[0]},{OFFSCREEN_POSITION[1]}" in args
+    # 위치 인자만으로는 저장된 앱 창 위치로 반짝 뜨므로 최소화로 시작한다
+    assert "--start-minimized" in args
     ctl._launch("about:blank", visible=True)  # 볼륨 믹서 설정 창은 보여야 함
     args = ctl._pw.chromium.launch_persistent_context.call_args[1]["args"]
     assert not any(a.startswith("--window-position=") for a in args)
+    assert "--start-minimized" not in args

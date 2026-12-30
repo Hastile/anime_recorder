@@ -18,7 +18,7 @@ import threading
 from concurrent.futures import Future
 from pathlib import Path
 
-from .isolation import ANTI_THROTTLE_ARGS, effective_position
+from .isolation import ANTI_THROTTLE_ARGS, WindowControl, effective_position, profile_pids
 from .audio import SILENCE
 
 log = logging.getLogger(__name__)
@@ -247,9 +247,53 @@ class BrowserController:
             # 폰 스트림용 CDP screencast. 로컬호스트에만 연다.
             args += [f"--remote-debugging-port={self.cdp_port}",
                      "--remote-debugging-address=127.0.0.1"]
-        args += self.extra_args
+        hide = self.hide_window and not visible
+        extra = self.extra_args
+        if hide:
+            # --window-position만으로는 앱 창이 프로필에 저장된 이전 위치로
+            # 먼저 반짝 뜬다. 최소화로 시작해 화면 밖에서 복원한다.
+            extra = [a for a in extra
+                     if not a.startswith(("--start-maximized", "--start-fullscreen"))]
+            args.append("--start-minimized")
+        args += extra
         # --app: 주소창/탭 없는 창 → 녹화 화면이 깔끔
         args.append(f"--app={url}")
+        watcher = self._hide_watcher() if hide else None
+        try:
+            self._launch_ctx(args)
+        finally:
+            if watcher:
+                watcher.set()
+        if hide:
+            self._hide_now()
+        self._ctx.set_default_timeout(15000)
+        self._page = self._pick_page(url)
+
+    def _hide_watcher(self):
+        """창이 생기는 즉시 화면 밖으로 보내는 감시 스레드 (시작 반짝임 제거)."""
+        import time
+
+        stop = threading.Event()
+        win = WindowControl()
+        if not win.ok:
+            return stop
+
+        def watch():
+            while not stop.is_set():
+                for w in win.find_windows(profile_pids(self.profile_dir)):
+                    win.hide_offscreen(w.hwnd)
+                time.sleep(0.05)
+
+        threading.Thread(target=watch, name="hide-window", daemon=True).start()
+        return stop
+
+    def _hide_now(self) -> None:
+        win = WindowControl()
+        if win.ok:
+            for w in win.find_windows(profile_pids(self.profile_dir)):
+                win.hide_offscreen(w.hwnd)
+
+    def _launch_ctx(self, args):
         self._ctx = self._pw.chromium.launch_persistent_context(
             str(self.profile_dir.resolve()),
             executable_path=self.executable or None,
@@ -260,8 +304,6 @@ class BrowserController:
             ignore_default_args=["--enable-automation", "--disable-extensions", "--disable-popup-blocking"],
             no_viewport=True,
         )
-        self._ctx.set_default_timeout(15000)
-        self._page = self._pick_page(url)
 
     def _pick_page(self, url: str):
         pages = self._ctx.pages

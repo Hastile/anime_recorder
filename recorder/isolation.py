@@ -264,6 +264,13 @@ class WindowControl:
         # HWND_BOTTOM=1, SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED
         u.SetWindowPos(hwnd, 1, OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1],
                        0, 0, 0x0001 | 0x0010 | 0x0020)
+        if u.IsIconic(hwnd):
+            # --start-minimized로 뜬 창: 화면 밖 좌표를 먼저 잡고 복원해야
+            # 복원 위치(저장된 앱 창 위치)로 반짝 뜨지 않는다. 복원이 좌표를
+            # 되돌릴 수 있어 한 번 더 화면 밖으로 보낸다.
+            u.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+            u.SetWindowPos(hwnd, 1, OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1],
+                           0, 0, 0x0001 | 0x0010 | 0x0020)
 
     def restore_behind(self, hwnd: int) -> None:
         """최소화된 창을 포커스를 뺏지 않고 맨 뒤에 복원."""
