@@ -441,5 +441,28 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 refresh();
 act(loadSites);
 setInterval(() => !document.hidden && refresh(), 1500);
+// 자막 오버레이: PC 플레이어의 소프트 자막을 따로 받아 영상 위에 얹는다.
+// 영상 스트림 지연만큼 늦춰 표시해야 입모양과 맞는다.
+let captionText = "", captionTimer = null;
+async function pollCaption() {
+  if (document.hidden || !state?.player?.found || state.player.paused) {
+    if (state?.player?.paused && captionText) { captionText = ""; $("#caption").hidden = true; }
+    return;
+  }
+  try {
+    const c = await api("/api/player/caption");
+    const next = c?.text || "";
+    if (next === captionText) return;
+    captionText = next;
+    clearTimeout(captionTimer);
+    const delay = Math.min(2000, Math.max(0, window.streamDelayMs || 0));
+    captionTimer = setTimeout(() => {
+      const el = $("#caption");
+      el.textContent = captionText;
+      el.hidden = !captionText;
+    }, delay);
+  } catch { /* 자막 실패는 조용히 무시 */ }
+}
+setInterval(pollCaption, 400);
 setInterval(preview, 3000);
 document.addEventListener("visibilitychange",() => {if(!document.hidden) refresh();});

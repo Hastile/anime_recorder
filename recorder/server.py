@@ -237,6 +237,10 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     def browse(req: Action):
         return rec.browse(req)
 
+    @app.get("/api/player/caption", dependencies=dep)
+    def caption():
+        return rec.caption()
+
     @app.post("/api/player/play", dependencies=dep)
     def play():
         rec.control("play")

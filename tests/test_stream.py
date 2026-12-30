@@ -163,3 +163,51 @@ def test_no_libvpx_partitions_warning_and_reconnect_watchdog():
     js = (root / "recorder/static/stream.js").read_text()
     assert "12000" in js and "AbortSignal.timeout(10000)" in js  # 매달림 워치독
     assert "if (pc !== peer) return;  // 워치독" in js  # 옛 시도가 새 재연결을 죽이지 않음
+
+
+def test_crop_box_video_area_only():
+    from recorder.stream import crop_box
+    # 페이지 안에 플레이어가 작게 있는 경우: 그 영역만 남긴다
+    rect = {"x": 100, "y": 50, "width": 800, "height": 450,
+            "viewport_w": 1000, "viewport_h": 600}
+    assert crop_box(rect, 1000, 600) == (100, 50, 100, 100)
+    # 이미 전체화면(fill 적용)이면 크롭하지 않는다
+    full = {"x": 0, "y": 0, "width": 1920, "height": 1080,
+            "viewport_w": 1920, "viewport_h": 1080}
+    assert crop_box(full, 960, 540) is None
+    # 너무 작은 영상/정보 없음이면 포기한다 (어긋난 크롭 방지)
+    assert crop_box({"x": 0, "y": 0, "width": 100, "height": 60,
+                     "viewport_w": 1000, "viewport_h": 600}, 960, 540) is None
+    assert crop_box(None, 960, 540) is None
+
+
+def test_cap_sdp_bitrate_video_only():
+    from recorder.stream import cap_sdp_bitrate
+    sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+    out = cap_sdp_bitrate(sdp, 1200)
+    assert "m=video 9 UDP/TLS/RTP/SAVPF 96\r\nb=AS:1200\r\n" in out
+    assert out.count("b=AS:") == 1
+    assert cap_sdp_bitrate(sdp, 0) == sdp
+
+
+def test_stream_defaults_are_low_latency():
+    cfg = StreamConfig()
+    assert (cfg.width, cfg.height) == (960, 540)
+    assert cfg.quality <= 45 and cfg.fps <= 24 and cfg.bitrate_kbps <= 1200
+    assert cfg.crop_video is True
+
+
+def test_caption_endpoint_and_overlay(tmp_path):
+    cfg = Config(data_dir=tmp_path / "data")
+    cfg.data_dir.mkdir()
+    cfg.server.token = "secret"
+    rec = Recorder(cfg, FakeObs(record_dir=tmp_path), player=FakePlayer(), sleep=lambda s: None)
+    client = TestClient(create_app(rec, background=False))
+    client.headers["Authorization"] = "Bearer secret"
+    r = client.get("/api/player/caption")
+    assert r.status_code == 200
+    assert r.json()["text"] == ""  # 소프트 자막 없음(하드섭 등)이면 빈 값
+    html = client.get("/").text
+    assert 'id="caption"' in html
+    app_js = client.get("/app.js").text
+    assert "/api/player/caption" in app_js and "streamDelayMs" in app_js

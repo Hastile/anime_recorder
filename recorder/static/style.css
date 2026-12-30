@@ -103,3 +103,7 @@ nav {z-index:20}
 #home {margin-bottom:10px}
 #home h3 {margin:14px 0 6px}
 #warning {text-align:left; padding-left:2px}
+
+#caption {position:absolute; left:50%; transform:translateX(-50%); bottom:34px; max-width:92%;
+  background:#000c; color:#fff; padding:4px 12px; border-radius:8px; font-size:17px;
+  font-weight:650; line-height:1.35; text-align:center; pointer-events:none; z-index:2}

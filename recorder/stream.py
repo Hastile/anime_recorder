@@ -79,6 +79,27 @@ def filter_sdp_candidates(sdp: str) -> str:
     return "\r\n".join(kept) + "\r\n"
 
 
+def cap_sdp_bitrate(sdp: str, kbps: int) -> str:
+    """answer SDP의 영상 섹션에 b=AS 상한을 넣는다.
+
+    aiortc에는 sender 파라미터 API가 없어 SDP가 유일한 상한 수단이다.
+    상한이 없으면 인코더가 지연을 쌓아서라도 화질을 지키려 한다.
+    """
+    if kbps <= 0:
+        return sdp
+    out, in_video = [], False
+    for line in sdp.splitlines():
+        if line.startswith("m="):
+            in_video = line.startswith("m=video")
+        if in_video and line.startswith("b=AS:"):
+            continue
+        out.append(line)
+        if in_video and line.startswith("m=video"):
+            out.append(f"b=AS:{int(kbps)}")
+            in_video = False
+    return "\r\n".join(out) + "\r\n"
+
+
 def pick_target(targets: list[dict], current_url: str | None = None) -> dict | None:
     """CDP /json/list에서 전용 브라우저 페이지를 고른다."""
     pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
@@ -98,14 +119,55 @@ def _even(n: int) -> int:
     return max(2, n - n % 2)
 
 
+def crop_box(rect: dict | None, frame_w: int, frame_h: int):
+    """페이지 좌표의 <video> 영역을 screencast 프레임 좌표의 크롭으로 바꾼다.
+
+    rect: {x, y, width, height, viewport_w, viewport_h} (CSS 픽셀).
+    영상이 화면 대부분을 차지하면(fill 적용 후) 크롭하지 않는다.
+    반환: (left, top, right, bottom) 잘라낼 양 또는 None.
+    """
+    if not rect:
+        return None
+    vw, vh = rect.get("viewport_w") or 0, rect.get("viewport_h") or 0
+    w, h = rect.get("width") or 0, rect.get("height") or 0
+    if vw <= 0 or vh <= 0 or w < vw * 0.4 or h < vh * 0.4:
+        return None
+    if w >= vw * 0.97 and h >= vh * 0.97:
+        return None  # 이미 전체화면이다
+    sx, sy = frame_w / vw, frame_h / vh
+    left = max(0, int(rect.get("x", 0) * sx))
+    top = max(0, int(rect.get("y", 0) * sy))
+    right = max(0, frame_w - int((rect.get("x", 0) + w) * sx))
+    bottom = max(0, frame_h - int((rect.get("y", 0) + h) * sy))
+    # yuv420p 크롭은 짝수 정렬이 안전하다
+    left, top, right, bottom = (v - v % 2 for v in (left, top, right, bottom))
+    if frame_w - left - right < 64 or frame_h - top - bottom < 64:
+        return None
+    return left, top, right, bottom
+
+
+# 가장 큰 <video>의 페이지 내 위치. iframe 안 플레이어는 프레임 좌표가
+# 달라 크롭이 어긋날 수 있어, 그 경우 rect가 작게 잡혀 크롭을 포기한다.
+_VIDEO_RECT_JS = """(() => {
+  let best = null, area = 0;
+  for (const v of document.querySelectorAll('video')) {
+    const r = v.getBoundingClientRect();
+    if (r.width * r.height > area) { area = r.width * r.height; best = r; }
+  }
+  if (!best) return null;
+  return {x: best.x, y: best.y, width: best.width, height: best.height,
+          viewport_w: innerWidth, viewport_h: innerHeight};
+})()"""
+
+
 class _Track:
     """aiortc MediaStreamTrack의 최소 인터페이스. aiortc 없이도 import 가능하게."""
 
     kind = ""
 
-    def __init__(self, manager: "StreamManager"):
+    def __init__(self, manager: "StreamManager", maxsize: int = 3):
         self.manager = manager
-        self.queue: asyncio.Queue = asyncio.Queue(maxsize=3)
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=maxsize)
         self._ended = False
 
     def push(self, item) -> None:
@@ -132,7 +194,8 @@ def _make_track(kind: str, manager: "StreamManager", recv):
     class Track(MediaStreamTrack):
         def __init__(self):
             super().__init__()
-            self._inner = _Track(manager)
+            # 영상은 최신 프레임만 남긴다. 큐에 쌓이면 그만큼 지연이 된다.
+            self._inner = _Track(manager, maxsize=1 if kind == 'video' else 3)
 
         async def recv(self):
             return await recv(self._inner)
@@ -162,6 +225,7 @@ class StreamManager:
         self._lock = asyncio.Lock()
         self._peer_tracks: dict = {}
         self._grace: dict = {}
+        self._video_rect: dict | None = None
 
     # ---- 상태 ---------------------------------------------------------
     def status(self) -> dict:
@@ -197,8 +261,14 @@ class StreamManager:
             except Exception:
                 self.drops += 1
                 continue
-            frame = frame.reformat(width=_even(self.cfg.width), height=_even(self.cfg.height),
-                                   format="yuv420p")
+            if getattr(self.cfg, "crop_video", True):
+                box = crop_box(self._video_rect, frame.width, frame.height)
+                if box:
+                    frame.crop_left, frame.crop_top, frame.crop_right, frame.crop_bottom = box
+                    frame.apply_cropping()
+            if (frame.width, frame.height) != (_even(self.cfg.width), _even(self.cfg.height)):
+                frame = frame.reformat(width=_even(self.cfg.width), height=_even(self.cfg.height),
+                                       format="yuv420p")
             frame.pts = pts_for(ts, self._origin_ts(), VIDEO_CLOCK)
             frame.time_base = Fraction(1, VIDEO_CLOCK)
             self.frames += 1
@@ -242,24 +312,46 @@ class StreamManager:
                                               max_size=8 * 1024 * 1024) as ws:
                     self.error = None
                     await ws.send(json.dumps({"id": 1, "method": "Page.enable"}))
+                    await ws.send(json.dumps({"id": 4, "method": "Runtime.enable"}))
                     await ws.send(json.dumps({"id": 2, "method": "Page.startScreencast",
                                               "params": {"format": "jpeg",
                                                          "quality": self.cfg.quality,
                                                          "maxWidth": self.cfg.width,
                                                          "maxHeight": self.cfg.height,
                                                          "everyNthFrame": 1}}))
+                    last_sent = 0.0
+                    rect_at = 0.0
+                    min_interval = 1.0 / max(1, getattr(self.cfg, "fps", 24))
                     while self.peers:
+                        now = time.monotonic()
+                        if getattr(self.cfg, "crop_video", True) and now - rect_at > 2.0:
+                            rect_at = now
+                            await ws.send(json.dumps(
+                                {"id": 5, "method": "Runtime.evaluate",
+                                 "params": {"expression": _VIDEO_RECT_JS,
+                                            "returnByValue": True}}))
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=10)
                         except TimeoutError:
                             continue  # 정지 화면이면 프레임이 안 온다. 연결은 유지
                         msg = json.loads(raw)
+                        if msg.get("id") == 5:
+                            value = (msg.get("result", {}).get("result", {}) or {}).get("value")
+                            self._video_rect = value if isinstance(value, dict) else None
+                            continue
                         if msg.get("method") != "Page.screencastFrame":
                             continue
                         params = msg["params"]
                         await ws.send(json.dumps(
                             {"id": 3, "method": "Page.screencastFrameAck",
                              "params": {"sessionId": params["sessionId"]}}))
+                        # 프레임률 상한. ack는 이미 보냈으므로 여기서 버려도
+                        # 다음 프레임은 계속 온다. 밀린 프레임은 지연만 만든다.
+                        now = time.monotonic()
+                        if now - last_sent < min_interval:
+                            self.drops += 1
+                            continue
+                        last_sent = now
                         jpeg = base64.b64decode(params["data"])
                         # metadata.timestamp는 epoch 초. 오디오와 같은 단조 시계로 맞추려면
                         # 수신 시각을 쓰는 편이 안전하다(로컬 전송이라 지연이 작다).
@@ -321,7 +413,6 @@ class StreamManager:
             video = _make_track("video", self, self._recv_video)
             audio = _make_track("audio", self, self._recv_audio)
             pc.addTrack(video)
-            pc.addTrack(audio)
 
             # 폰 한 대가 보는 구조다. 옛 피어를 먼저 닫아야 재연결마다
             # 피어가 쌓여 consent 만료 로그와 후보 체크가 겹치지 않는다.
@@ -389,7 +480,8 @@ class StreamManager:
                 await self._close_peer(pc, video, audio)
             self.error = f"스트림 연결 실패 ({type(exc).__name__}: {exc})"
             raise RecorderError(self.error) from exc
-        return {"sdp": filter_sdp_candidates(pc.localDescription.sdp),
+        return {"sdp": cap_sdp_bitrate(filter_sdp_candidates(pc.localDescription.sdp),
+                                       getattr(self.cfg, "bitrate_kbps", 1200)),
                 "type": pc.localDescription.type}
 
     async def _close_peer(self, pc, video, audio) -> None:

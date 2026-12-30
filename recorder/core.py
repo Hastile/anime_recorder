@@ -454,6 +454,11 @@ class Recorder:
             raise RecorderError(str(e))
         self.event("다시 녹화")
 
+    def caption(self) -> dict:
+        if not hasattr(self.player, "caption"):
+            return {"text": "", "time": None, "source": None, "tracks": []}
+        return self.player.caption() or {"text": "", "time": None, "source": None, "tracks": []}
+
     def seek(self, delta: float | None = None, to: float | None = None) -> float:
         if not getattr(self.player, "controllable", False):
             raise RecorderError("이 브라우저는 영상 조작을 지원하지 않습니다")

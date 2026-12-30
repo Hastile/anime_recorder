@@ -72,9 +72,14 @@ class StreamConfig:
     enabled: bool = True
     # 전용 브라우저 CDP 포트 (127.0.0.1에만 연다). 다른 앱과 겹치면 바꾼다.
     cdp_port: int = 9223
-    width: int = 1280
-    height: int = 720
-    quality: int = 55  # screencast JPEG 품질
+    # 폰 화면용이라 720p까지 갈 필요가 없다. 해상도·품질·프레임률이 높을수록
+    # JPEG 디코딩+VP8 인코딩이 밀려 지연과 끊김이 늘어난다.
+    width: int = 960
+    height: int = 540
+    quality: int = 45  # screencast JPEG 품질
+    fps: int = 24  # 이보다 자주 오는 프레임은 버린다 (최신 프레임만 유지)
+    bitrate_kbps: int = 1200  # 영상 송신 상한. 넘치면 화질부터 낮춘다
+    crop_video: bool = True  # 페이지 전체가 아니라 <video> 영역만 잘라 보낸다
 
 
 @dataclass

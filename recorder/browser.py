@@ -44,6 +44,34 @@ _FIND_VIDEO = """selector => {
 _STATE = """(v) => ({ time: v.currentTime || 0, currentTime: v.currentTime || 0, volume: v.volume, duration: isFinite(v.duration) ? v.duration : null,
   paused: v.paused, ended: v.ended, muted: v.muted })"""
 
+# 자막 별도 파싱: 소프트 자막은 textTrack 큐나 플레이어 자막 DOM에 있다.
+# 하드섭(H-SUB)은 영상에 박혀 있어 분리할 수 없고, 그 경우 text는 비어 있다.
+_CAPTION = """(v) => {
+  const clean = (t) => { const d = document.createElement('div');
+    d.innerHTML = t || ''; return d.textContent.replace(/\\s+/g, ' ').trim(); };
+  const tracks = [...(v.textTracks || [])].map(t =>
+    ({label: t.label || '', language: t.language || '', mode: t.mode}));
+  for (const mode of ['showing', 'hidden']) {
+    for (const t of v.textTracks || []) {
+      if (t.mode !== mode || !t.activeCues) continue;
+      const text = [...t.activeCues].map(c => clean(c.text)).filter(Boolean).join(' ');
+      if (text) return {text, time: v.currentTime || 0, source: 'track', tracks};
+    }
+  }
+  const sels = ['.jw-captions', '.jw-text-track-cue', '.vjs-text-track-display',
+                '[class*="caption" i]', '[class*="subtitle" i]', '[class*="subtitles" i]'];
+  for (const sel of sels) {
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const text = clean(el.innerText || el.textContent);
+      if (text && text.length <= 300)
+        return {text, time: v.currentTime || 0, source: 'dom', tracks};
+    }
+  }
+  return {text: '', time: v.currentTime || 0, source: null, tracks};
+}"""
+
 _FILL_CSS = ("position:fixed!important;inset:0!important;left:0!important;top:0!important;"
              "width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;"
              "margin:0!important;padding:0!important;border:0!important;transform:none!important;"
@@ -304,6 +332,23 @@ class BrowserController:
             return v.play().then(() => true, () => false); }"""
         if not self.call(lambda: self._with_video(js, start_at if start_at is not None else -1), timeout=20):
             raise BrowserError("사이트에서 재생을 거부했습니다")
+
+    def caption(self) -> dict | None:
+        """현재 자막 한 줄. 소프트 자막이 없으면 text가 비어 있다."""
+        def get():
+            if not self._alive():
+                return None
+            found = self._find_video()
+            if not found:
+                return None
+            try:
+                return found[1].evaluate(_CAPTION)
+            finally:
+                found[1].dispose()
+        try:
+            return self.call(get, timeout=5)
+        except Exception:  # noqa: BLE001 - 자막 실패가 재생을 막으면 안 된다
+            return None
 
     def pause(self) -> None:
         self.call(lambda: self._with_video("v => v.pause()"), timeout=10)

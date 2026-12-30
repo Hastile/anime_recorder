@@ -50,6 +50,11 @@ class FakePlayer:
         return {"found": True, "title": self.title, "time": self.time, "duration": self.duration,
                 "paused": self.paused, "ended": self.ended}
 
+    def caption(self):
+        if not self.opened or not self.has_video:
+            return None
+        return {"text": "", "time": self.time, "source": None, "tracks": []}
+
     def close(self):
         self.calls.append(("close",))
         self.opened = None

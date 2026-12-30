@@ -84,6 +84,8 @@
     peer.addTransceiver("video", {direction: "recvonly"});
     peer.addTransceiver("audio", {direction: "recvonly"});
     peer.ontrack = (e) => {
+      try { e.receiver.jitterBufferTarget = 0; } catch { /* 미지원 브라우저 */ }
+      try { e.receiver.playoutDelayHint = 0; } catch { /* 미지원 브라우저 */ }
       if (pc !== peer) return;
       const v = video();
       if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
@@ -146,6 +148,12 @@
               rtt = Math.round(r.currentRoundTripTime * 1000);
             if (r.type === "inbound-rtp" && r.kind === "audio" && r.jitter != null)
               jitter = Math.round(r.jitter * 1000);
+            // 자막 오버레이를 영상 지연만큼 늦춰 동기를 맞추는 데 쓴다.
+            if (r.type === "inbound-rtp" && r.kind === "video" &&
+                r.jitterBufferDelay != null && r.jitterBufferEmittedCount)
+              window.streamDelayMs = Math.round(
+                r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000) +
+                (rtt != null ? Math.round(rtt / 2) : 0);
           });
           if (rtt != null) message("스트림 · 왕복 " + rtt + " ms" +
             (jitter != null ? " · 지터 " + jitter + " ms" : ""));

@@ -55,9 +55,14 @@ data_dir = "data"
 # 설치: pip install aiortc (start.bat 재실행 시 requirements로 자동 설치되지 않으니 한 번 실행)
 enabled = true
 cdp_port = 9223
-width = 1280
-height = 720
-quality = 55
+# 폰용 기본값은 지연 우선이다. 올리면 선명해지지만 끊김이 늘 수 있다.
+width = 960
+height = 540
+quality = 45
+fps = 24
+bitrate_kbps = 1200
+# 페이지 전체가 아니라 영상 영역만 잘라 전체화면처럼 보낸다
+crop_video = true
 
 [audio]
 # 전용 브라우저의 Windows 볼륨 믹서 출력과 VB-CABLE의 반대편 녹음 장치.
