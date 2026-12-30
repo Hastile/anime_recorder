@@ -324,6 +324,13 @@ class Recorder:
             result = self.player.call(lambda: self.sites.run(self.player, req),
                                       timeout=self.cfg.browser.video_timeout + 30)
             if req.action == "watch":
+                # 탐색 재생에서도 전체화면 채우기. 녹화 때만 적용하면
+                # 폰 스트림에서 플레이어 주변 UI까지 보인다.
+                if self.cfg.browser.fill_video:
+                    try:
+                        self.control("fill")
+                    except RecorderError as e:
+                        self.event(f"전체화면 채우기 실패: {e}", "error")
                 self._refresh_binding(self.browser)
                 self.control("play")
             return result
@@ -458,6 +465,14 @@ class Recorder:
         if not hasattr(self.player, "caption"):
             return {"text": "", "time": None, "source": None, "tracks": []}
         return self.player.caption() or {"text": "", "time": None, "source": None, "tracks": []}
+
+    def set_caption_track(self, index: int) -> dict:
+        if not hasattr(self.player, "set_caption_track"):
+            raise RecorderError("이 브라우저는 자막 트랙 변경을 지원하지 않습니다")
+        try:
+            return self.player.set_caption_track(index)
+        except Exception as e:  # noqa: BLE001
+            raise RecorderError(str(e))
 
     def seek(self, delta: float | None = None, to: float | None = None) -> float:
         if not getattr(self.player, "controllable", False):

@@ -35,6 +35,10 @@ class StartReq(BaseModel):
     live: bool = False  # 폰에서 지금 재생 중인 위치 (PC 준비 시간만큼 보정)
 
 
+class CaptionTrackReq(BaseModel):
+    index: int = -1  # -1이면 자막 끄기
+
+
 class SeekReq(BaseModel):
     delta: float | None = None
     to: str | float | None = None
@@ -240,6 +244,10 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     @app.get("/api/player/caption", dependencies=dep)
     def caption():
         return rec.caption()
+
+    @app.post("/api/player/caption/track", dependencies=dep)
+    def caption_track(req: CaptionTrackReq):
+        return rec.set_caption_track(req.index)
 
     @app.post("/api/player/play", dependencies=dep)
     def play():

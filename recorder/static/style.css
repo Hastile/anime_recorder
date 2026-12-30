@@ -107,3 +107,25 @@ nav {z-index:20}
 #caption {position:absolute; left:50%; transform:translateX(-50%); bottom:34px; max-width:92%;
   background:#000c; color:#fff; padding:4px 12px; border-radius:8px; font-size:17px;
   font-weight:650; line-height:1.35; text-align:center; pointer-events:none; z-index:2}
+
+/* CC 자막 설정: 영상 위 작은 버튼, 설정은 그 아래 팝업 */
+#cc-btn {position:absolute; right:10px; top:8px; width:auto; min-height:36px;
+  padding:6px 12px; font-size:13px; font-weight:800; letter-spacing:.5px;
+  background:#000c; border-color:#ffffff55; z-index:3}
+#cc-btn.off {opacity:.45; text-decoration:line-through}
+#cc-panel {position:absolute; right:10px; top:52px; z-index:3; background:#101318f2;
+  border:1px solid var(--line); border-radius:14px; padding:12px; display:grid; gap:10px;
+  font-size:14px; min-width:190px}
+#cc-panel label {display:flex; align-items:center; justify-content:space-between; gap:10px}
+#cc-panel select {width:auto; min-height:38px; padding:6px 8px}
+#cc-panel input[type=checkbox] {width:22px; min-height:22px}
+#site-back {width:auto; padding:8px 4px; font-size:15px}
+/* 조작판 다듬기: 재생 줄은 크게, 회차 이동은 보조 위계 */
+#play {min-height:56px; font-size:17px}
+#back,#forward {min-height:56px}
+#prev,#next,#quality {min-height:42px; opacity:.92}
+.track .row {gap:10px}
+#results button,#recent button,#home-recent button {min-height:52px; padding:12px}
+nav button {min-height:52px}
+.sheet h2 {margin:4px 0}
+#warning {min-height:40px}

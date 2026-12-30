@@ -146,13 +146,20 @@ def crop_box(rect: dict | None, frame_w: int, frame_h: int):
     return left, top, right, bottom
 
 
-# 가장 큰 <video>의 페이지 내 위치. iframe 안 플레이어는 프레임 좌표가
-# 달라 크롭이 어긋날 수 있어, 그 경우 rect가 작게 잡혀 크롭을 포기한다.
+# 가장 큰 <video>의 페이지 내 위치. 플레이어가 iframe 안이면 메인
+# 페이지에 video가 없어 크롭을 포기하게 되므로, 그때는 가장 큰 iframe
+# 영역 자체를 플레이어 영역으로 쓴다.
 _VIDEO_RECT_JS = """(() => {
   let best = null, area = 0;
   for (const v of document.querySelectorAll('video')) {
     const r = v.getBoundingClientRect();
     if (r.width * r.height > area) { area = r.width * r.height; best = r; }
+  }
+  if (!best || area < innerWidth * innerHeight * 0.2) {
+    for (const f of document.querySelectorAll('iframe')) {
+      const r = f.getBoundingClientRect();
+      if (r.width * r.height > area) { area = r.width * r.height; best = r; }
+    }
   }
   if (!best) return null;
   return {x: best.x, y: best.y, width: best.width, height: best.height,
@@ -413,6 +420,7 @@ class StreamManager:
             video = _make_track("video", self, self._recv_video)
             audio = _make_track("audio", self, self._recv_audio)
             pc.addTrack(video)
+            pc.addTrack(audio)  # 빠지면 영상만 오고 소리가 안 들린다
 
             # 폰 한 대가 보는 구조다. 옛 피어를 먼저 닫아야 재연결마다
             # 피어가 쌓여 consent 만료 로그와 후보 체크가 겹치지 않는다.

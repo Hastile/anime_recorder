@@ -49,8 +49,8 @@ _STATE = """(v) => ({ time: v.currentTime || 0, currentTime: v.currentTime || 0,
 _CAPTION = """(v) => {
   const clean = (t) => { const d = document.createElement('div');
     d.innerHTML = t || ''; return d.textContent.replace(/\\s+/g, ' ').trim(); };
-  const tracks = [...(v.textTracks || [])].map(t =>
-    ({label: t.label || '', language: t.language || '', mode: t.mode}));
+  const tracks = [...(v.textTracks || [])].map((t, i) =>
+    ({index: i, label: t.label || '', language: t.language || '', mode: t.mode}));
   for (const mode of ['showing', 'hidden']) {
     for (const t of v.textTracks || []) {
       if (t.mode !== mode || !t.activeCues) continue;
@@ -349,6 +349,16 @@ class BrowserController:
             return self.call(get, timeout=5)
         except Exception:  # noqa: BLE001 - 자막 실패가 재생을 막으면 안 된다
             return None
+
+    def set_caption_track(self, index: int) -> dict:
+        """자막 트랙 선택. -1이면 전부 끈다. 폰 CC 설정에서 호출."""
+        js = """(v, idx) => {
+            const tracks = [...(v.textTracks || [])];
+            tracks.forEach((t, i) => { t.mode = i === idx ? 'showing' : 'disabled'; });
+            return tracks.map((t, i) =>
+              ({index: i, label: t.label || '', language: t.language || '', mode: t.mode}));
+        }"""
+        return {"tracks": self.call(lambda: self._with_video(js, index), timeout=10)}
 
     def pause(self) -> None:
         self.call(lambda: self._with_video("v => v.pause()"), timeout=10)

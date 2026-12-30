@@ -211,3 +211,39 @@ def test_caption_endpoint_and_overlay(tmp_path):
     assert 'id="caption"' in html
     app_js = client.get("/app.js").text
     assert "/api/player/caption" in app_js and "streamDelayMs" in app_js
+
+
+def test_audio_track_added_and_merged_on_phone():
+    """소리 회귀 방지: 서버가 오디오 트랙을 붙이고 폰은 트랙을 합친다."""
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    py = (root / "recorder/stream.py").read_text()
+    assert "pc.addTrack(video)" in py and "pc.addTrack(audio)" in py
+    js = (root / "recorder/static/stream.js").read_text()
+    assert "addTrack(e.track)" in js          # srcObject 덮어쓰기 금지
+    assert "srcObject = e.streams[0]" not in js
+    # iframe 플레이어도 크롭 영역으로 잡는다
+    assert "querySelectorAll('iframe')" in py
+
+
+def test_watch_applies_fill_and_cc_and_browse_back(tmp_path):
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    core = (root / "recorder/core.py").read_text()
+    watch = core.split('if req.action == "watch":')[1].split("return result")[0]
+    assert 'control("fill")' in watch         # 탐색 재생도 전체화면 채우기
+    cfg = Config(data_dir=tmp_path / "data")
+    cfg.data_dir.mkdir()
+    cfg.server.token = "secret"
+    rec = Recorder(cfg, FakeObs(record_dir=tmp_path), player=FakePlayer(), sleep=lambda s: None)
+    client = TestClient(create_app(rec, background=False))
+    client.headers["Authorization"] = "Bearer secret"
+    html = client.get("/").text
+    assert 'id="cc-btn"' in html and 'id="cc-panel"' in html and 'id="site-back"' in html
+    app_js = client.get("/app.js").text
+    assert "cc:on" in app_js and "cc:size" in app_js and "cc:track" in app_js  # 폰에 저장
+    assert "/api/player/caption/track" in app_js
+    assert "browseStack" in app_js and "renderBrowse" in app_js  # 탐색 뒤로가기·상태 유지
+    # FakePlayer는 트랙 변경 미지원이라 명확한 에러로 돌아온다(500 아님)
+    r = client.post("/api/player/caption/track", json={"index": 0})
+    assert r.status_code in (400, 409)

@@ -27,6 +27,14 @@
     <video id="stream" playsinline></video>
     <div id="stage-empty"><p id="stage-msg">재생하면 PC 화면과 소리가 여기로 옵니다</p></div>
     <div id="caption" hidden></div>
+    <button id="cc-btn" aria-label="자막 설정">CC</button>
+    <div id="cc-panel" hidden>
+      <label><input id="cc-on" type="checkbox" checked> 자막 표시</label>
+      <label>크기 <select id="cc-size" aria-label="자막 크기">
+        <option value="15">작게</option><option value="17" selected>보통</option>
+        <option value="20">크게</option><option value="24">아주 크게</option></select></label>
+      <label>트랙 <select id="cc-track" aria-label="자막 트랙"><option value="-2">자동</option></select></label>
+    </div>
     <button id="sound-chip" hidden>소리 켜기</button>
     <small id="stream-state" role="status"></small>
   </div>
@@ -79,6 +87,7 @@
   </div>
   <button id="episodes">이 주소의 에피소드 목록</button>
   </details>
+  <div class="between"><button id="site-back" class="link" hidden>← 이전 목록</button><span></span></div>
   <p id="site-status" role="status"></p>
   <div class="row" id="range" hidden><input id="jump" type="number" min="1" aria-label="회차 번호"><button id="show-range">목록</button><button id="jump-play">재생</button></div>
   <div id="results"></div>

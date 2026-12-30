@@ -88,7 +88,10 @@
       try { e.receiver.playoutDelayHint = 0; } catch { /* 미지원 브라우저 */ }
       if (pc !== peer) return;
       const v = video();
-      if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
+      // 영상/소리 트랙이 서로 다른 스트림으로 도착할 수 있다. srcObject를
+      // 덮어쓰면 먼저 온 소리가 사라지므로 한 MediaStream에 합친다.
+      if (!v.srcObject) v.srcObject = new MediaStream();
+      if (!v.srcObject.getTracks().includes(e.track)) v.srcObject.addTrack(e.track);
       playVideo(peer);
     };
     let disconnectTimer = null;

@@ -301,6 +301,23 @@ async function preview() {
 $("#preview-box").ontoggle = preview;
 
 let sites = [];
+// 탐색 상태 유지: 검색→작품→회차로 들어가도 이전 목록으로 돌아올 수 있고,
+// 시트를 닫았다 열어도 마지막 목록이 남아 있다(재생 중 탐색 포함).
+let browseStack = [], browseView = null;
+function renderBrowse(view) {
+  browseView = view;
+  $("#site-back").hidden = !browseStack.length;
+  text("#site-status", view.status || "");
+  $("#range").hidden = !view.range;
+  if (view.range) {
+    const jump = $("#jump");
+    jump.placeholder = "1~" + view.range.count + "화"; jump.max = view.range.count; jump.value = "";
+    for (const [id, mode] of [["#show-range", "episodes"], ["#jump-play", "watch"]])
+      click(id, () => jump.value && jump.reportValidity() ? siteAction(mode, view.range.base + jump.value) : toast("회차 번호를 확인하세요"));
+  }
+  setList("#results", view.items, item => siteAction(view.next, item.url));
+}
+click("#site-back", () => { const prev = browseStack.pop(); if (prev) renderBrowse(prev); });
 async function loadSites() {
   const data = await api("/api/sites");
   sites = data.sites;
@@ -331,17 +348,17 @@ async function siteAction(action,url="",value="") {
       $("#spec").value = JSON.stringify(r.spec,null,2);
     }
     if (r.results || r.episodes) {
-      $("#range").hidden = !r.base || !(r.count > r.episodes.length);
-      if (!$("#range").hidden) {
-        const jump = $("#jump");
-        jump.placeholder = "1~"+r.count+"화"; jump.max = r.count; jump.value="";
-        for (const [id,mode] of [["#show-range","episodes"],["#jump-play","watch"]])
-          click(id,()=>jump.value && jump.reportValidity() ? siteAction(mode,r.base+jump.value) : toast("회차 번호를 확인하세요"));
-      }
-      window.scrollTo(0,0);
+      // 새 목록으로 들어가기 전 현재 목록을 쌓아 둔다. 검색을 새로 하면 초기화.
+      if (action === "search") browseStack = [];
+      else if (browseView) browseStack.push(browseView);
+      renderBrowse({
+        items: r.results || r.episodes,
+        next: r.results ? "episodes" : "watch",
+        status: r.title || "완료",
+        range: r.base && r.count > (r.episodes?.length || 0) ? {base: r.base, count: r.count} : null,
+      });
+      $("#sites").scrollTo(0, 0);
     }
-    if (r.results) setList("#results",r.results,item => siteAction("episodes",item.url));
-    if (r.episodes) setList("#results",r.episodes,item => siteAction("watch",item.url));
     if (r.qualities) {
       $("#quality").disabled = !r.qualities.length;
       $("#quality").replaceChildren(...(r.qualities.length ? r.qualities.map(q => new Option(q.title,q.value,false,q.selected)) : [option("화질","")]));
@@ -444,13 +461,45 @@ setInterval(() => !document.hidden && refresh(), 1500);
 // 자막 오버레이: PC 플레이어의 소프트 자막을 따로 받아 영상 위에 얹는다.
 // 영상 스트림 지연만큼 늦춰 표시해야 입모양과 맞는다.
 let captionText = "", captionTimer = null;
+const cc = {
+  on: store.get("cc:on", "1") !== "0",
+  size: store.get("cc:size", "17"),
+  track: store.get("cc:track", "-2"),  // -2 자동, -1 끄기, 그 외 트랙 번호
+};
+function applyCc() {
+  $("#cc-on").checked = cc.on;
+  $("#cc-size").value = cc.size;
+  $("#caption").style.fontSize = cc.size + "px";
+  $("#cc-btn").classList.toggle("off", !cc.on);
+  if (!cc.on) { captionText = ""; $("#caption").hidden = true; }
+}
+click("#cc-btn", () => { $("#cc-panel").hidden = !$("#cc-panel").hidden; });
+$("#cc-on").onchange = e => { cc.on = e.target.checked; store.set("cc:on", cc.on ? "1" : "0"); applyCc(); };
+$("#cc-size").onchange = e => { cc.size = e.target.value; store.set("cc:size", cc.size); applyCc(); };
+$("#cc-track").onchange = async e => {
+  cc.track = e.target.value; store.set("cc:track", cc.track);
+  if (cc.track !== "-2")
+    act(() => post("/api/player/caption/track", {index: Number(cc.track)}), "자막 트랙 변경");
+};
+applyCc();
+function renderCcTracks(tracks) {
+  const sel = $("#cc-track");
+  const key = (tracks || []).map(t => t.index + ":" + t.label + t.language).join("|");
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key;
+  sel.replaceChildren(option("자동", "-2"), option("끄기", "-1"),
+    ...(tracks || []).map(t => option(t.label || t.language || ("트랙 " + (t.index + 1)), String(t.index))));
+  sel.value = [...sel.options].some(o => o.value === cc.track) ? cc.track : "-2";
+}
 async function pollCaption() {
+  if (!cc.on) return;
   if (document.hidden || !state?.player?.found || state.player.paused) {
     if (state?.player?.paused && captionText) { captionText = ""; $("#caption").hidden = true; }
     return;
   }
   try {
     const c = await api("/api/player/caption");
+    renderCcTracks(c?.tracks);
     const next = c?.text || "";
     if (next === captionText) return;
     captionText = next;
