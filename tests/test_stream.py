@@ -57,12 +57,12 @@ def test_ui_is_player_first_with_sheets(tmp_path):
     html = client.get("/").text
     assert '<video id="stream"' in html
     assert 'data-tab=' not in html          # 탭 4개 제거
-    assert html.count('class="sheet"') == 3  # 탐색/녹화본/상태 시트
-    assert 'id="dot-obs"' in html and 'id="home-recent"' in html
+    assert html.count('class="sheet"') == 3  # 자막/녹화본/상태 시트 (탐색은 메인 화면)
+    assert 'id="dot-obs"' in html and 'id="recent"' in html and 'id="sites"' in html
     # 재생이 곧 소리 켜기: 별도 소리 버튼 없이 작은 칩만 남는다
     assert 'id="sound"' not in html and 'id="sound-chip"' in html
     # 최근 목록은 비디오 영역 밖(아래)에 있어 겹쳐 보이지 않는다
-    assert html.index('id="home"') > html.index('class="track"')
+    assert html.index('id="sites"') > html.index('class="track"')
     app_js = client.get("/app.js").text
     assert "ensureStream" in app_js          # 재생/회차 선택이 스트림을 켠다
     stream_js = client.get("/stream.js").text
@@ -239,14 +239,13 @@ def test_watch_applies_fill_and_cc_and_browse_back(tmp_path):
     client = TestClient(create_app(rec, background=False))
     client.headers["Authorization"] = "Bearer secret"
     html = client.get("/").text
-    assert 'id="cc-btn"' in html and 'id="cc-panel"' in html and 'id="site-back"' in html
+    assert 'id="cc-btn"' in html and 'id="cc-sheet"' in html and 'id="site-back"' in html
     app_js = client.get("/app.js").text
-    assert "cc:on" in app_js and "cc:size" in app_js and "cc:track" in app_js  # 폰에 저장
+    assert "cc:on" in app_js and "cc:size" in app_js and "cc:label" in app_js  # 폰에 저장
     assert "/api/player/caption/track" in app_js
     assert "browseStack" in app_js and "renderBrowse" in app_js  # 탐색 뒤로가기·상태 유지
-    # FakePlayer는 트랙 변경 미지원이라 명확한 에러로 돌아온다(500 아님)
-    r = client.post("/api/player/caption/track", json={"index": 0})
-    assert r.status_code in (400, 409)
+    r = client.post("/api/player/caption/track", json={"index": 0, "label": "English"})
+    assert r.status_code == 200 and r.json()["ok"] is True
 
 
 def test_audio_latency_defaults_and_stale_drop():
@@ -261,3 +260,46 @@ def test_audio_latency_defaults_and_stale_drop():
     assert "block_frames=block_frames" in py                 # 10ms 캡처 블록
     js = (root / "recorder/static/stream.js").read_text()
     assert "jitterBufferTarget = 0" in js and "소리버퍼" in js
+
+
+def test_cc_sheet_outside_video_and_explore_visible(tmp_path):
+    """자막 설정은 비디오 밖 큰 시트, 탐색은 메인 화면 상시, REC는 조작판 아래."""
+    cfg = Config(data_dir=tmp_path / "data")
+    cfg.data_dir.mkdir()
+    cfg.server.token = "secret"
+    rec = Recorder(cfg, FakeObs(record_dir=tmp_path), player=FakePlayer(), sleep=lambda s: None)
+    client = TestClient(create_app(rec, background=False))
+    client.headers["Authorization"] = "Bearer " + "secret"
+    html = client.get("/").text
+    assert 'id="cc-panel"' not in html                 # 비디오 안 팝업 제거
+    assert 'id="cc-sheet"' in html and 'id="cc-tracks"' in html
+    assert 'id="cc-korean"' in html                    # 한글자막 우선
+    stage = html.split('class="stage"')[1].split("</div>")[0]
+    assert "cc-btn" not in stage                       # CC 버튼도 비디오 밖
+    # 탐색은 시트가 아니라 메인 화면에 항상 있다
+    assert '<section id="sites">' in html and 'class="sheet"' not in html.split('id="sites"')[1].split(">")[0]
+    assert 'id="episode-list"' in html and 'id="jump-play"' in html
+    # REC가 탐색보다 위(재생 조작 바로 아래)에 있다
+    assert html.index('id="start"') < html.index('id="sites"')
+    assert html.index('id="play"') < html.index('id="start"')
+    app_js = client.get("/app.js").text
+    assert "/api/player/caption/tracks" in app_js
+    assert "cc:korean" in app_js and "loadCcTracks" in app_js
+    assert "range-chips" in html and "range-chips" in app_js
+    # 자막 트랙 목록/변경 API (데모 플레이어)
+    r = client.get("/api/player/caption/tracks")
+    assert r.status_code == 200
+    labels = [t["label"] for t in r.json()["tracks"]]
+    assert "Korean" in labels
+    r = client.post("/api/player/caption/track", json={"index": 1, "label": "Korean"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_caption_menu_automation_in_browser():
+    """textTrack만으로는 안 바뀌므로 설정 메뉴를 실제로 누르는 경로가 있어야 한다."""
+    from pathlib import Path
+    py = (Path(__file__).parent.parent / "recorder/browser.py").read_text()
+    assert "_CAPTION_MENU" in py
+    assert "subtitles?" in py and "settingsBtn" in py   # 설정 → Subtitles → 언어
+    assert "korean" in py.lower() and "한국어" in py
+    assert "def caption_tracks" in py

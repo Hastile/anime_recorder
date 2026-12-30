@@ -53,7 +53,21 @@ class FakePlayer:
     def caption(self):
         if not self.opened or not self.has_video:
             return None
-        return {"text": "", "time": self.time, "source": None, "tracks": []}
+        return {"text": "", "time": self.time, "source": None, "tracks": self._cc_tracks()}
+
+    def _cc_tracks(self):
+        return [{"index": 0, "label": "English", "language": "en", "mode": "showing", "source": "track"},
+                {"index": 1, "label": "Korean", "language": "ko", "mode": "hidden", "source": "track"}]
+
+    def caption_tracks(self):
+        return {"tracks": self._cc_tracks(), "message": ""}
+
+    def set_caption_track(self, index=-2, label="", language=""):
+        tracks = self._cc_tracks()
+        for t in tracks:
+            t["mode"] = "showing" if (label and t["label"] == label) or t["index"] == index else "disabled"
+        self.calls.append(("caption_track", index, label))
+        return {"tracks": tracks, "ok": True, "via": "demo", "message": "자막 변경"}
 
     def close(self):
         self.calls.append(("close",))

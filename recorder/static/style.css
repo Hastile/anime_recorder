@@ -108,17 +108,6 @@ nav {z-index:20}
   background:#000c; color:#fff; padding:4px 12px; border-radius:8px; font-size:17px;
   font-weight:650; line-height:1.35; text-align:center; pointer-events:none; z-index:2}
 
-/* CC 자막 설정: 영상 위 작은 버튼, 설정은 그 아래 팝업 */
-#cc-btn {position:absolute; right:10px; top:8px; width:auto; min-height:36px;
-  padding:6px 12px; font-size:13px; font-weight:800; letter-spacing:.5px;
-  background:#000c; border-color:#ffffff55; z-index:3}
-#cc-btn.off {opacity:.45; text-decoration:line-through}
-#cc-panel {position:absolute; right:10px; top:52px; z-index:3; background:#101318f2;
-  border:1px solid var(--line); border-radius:14px; padding:12px; display:grid; gap:10px;
-  font-size:14px; min-width:190px}
-#cc-panel label {display:flex; align-items:center; justify-content:space-between; gap:10px}
-#cc-panel select {width:auto; min-height:38px; padding:6px 8px}
-#cc-panel input[type=checkbox] {width:22px; min-height:22px}
 #site-back {width:auto; padding:8px 4px; font-size:15px}
 /* 조작판 다듬기: 재생 줄은 크게, 회차 이동은 보조 위계 */
 #play {min-height:56px; font-size:17px}
@@ -129,3 +118,25 @@ nav {z-index:20}
 nav button {min-height:52px}
 .sheet h2 {margin:4px 0}
 #warning {min-height:40px}
+
+/* 탐색은 메인 화면에 항상 보인다(시트 뒤에 숨기지 않음) */
+#sites {margin-top:18px; border-top:1px solid var(--line); padding-top:6px}
+#sites h2 {font-size:18px}
+#rea {width:auto; padding-inline:18px}
+#results button.current {border-color:var(--mint); color:var(--mint)}
+#range-chips {display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+#range-chips button {width:auto; min-height:40px; padding:6px 12px; font-size:14px}
+#jump {font-size:17px; text-align:center}
+/* CC는 조작판 버튼 + 큰 시트. 비디오 안에 갇히지 않는다 */
+#cc-btn {min-height:46px; font-weight:800; letter-spacing:.5px}
+#cc-btn.off {opacity:.5; text-decoration:line-through}
+#episode-list {background:transparent; font-size:14px; min-height:42px}
+.cc-row {display:flex; align-items:center; justify-content:space-between;
+  min-height:56px; font-size:16px; border-bottom:1px solid var(--line)}
+.cc-row input[type=checkbox] {width:28px; min-height:28px}
+#cc-sizes button.on, .cc-track.on {border-color:var(--mint); color:var(--mint)}
+.cc-track {display:flex; align-items:center; justify-content:space-between; gap:10px;
+  min-height:56px; margin:4px 0; text-align:left; font-size:16px}
+.cc-track small {color:var(--dim)}
+#cc-reload {width:auto; padding:6px 4px; font-size:14px}
+#cc-status {min-height:20px}

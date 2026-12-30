@@ -36,7 +36,9 @@ class StartReq(BaseModel):
 
 
 class CaptionTrackReq(BaseModel):
-    index: int = -1  # -1이면 자막 끄기
+    index: int = -2  # -1이면 자막 끄기, 그 외는 트랙 번호(라벨이 우선)
+    label: str = ""
+    language: str = ""
 
 
 class SeekReq(BaseModel):
@@ -245,9 +247,13 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     def caption():
         return rec.caption()
 
+    @app.get("/api/player/caption/tracks", dependencies=dep)
+    def caption_tracks():
+        return rec.caption_tracks()
+
     @app.post("/api/player/caption/track", dependencies=dep)
     def caption_track(req: CaptionTrackReq):
-        return rec.set_caption_track(req.index)
+        return rec.set_caption_track(req.index, label=req.label, language=req.language)
 
     @app.post("/api/player/play", dependencies=dep)
     def play():

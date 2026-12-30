@@ -307,6 +307,12 @@ class Recorder:
         except Exception as e:
             raise RecorderError(f"{name} 조작 실패: {e}") from e
 
+    def _current_page_url(self):
+        try:
+            return self.player.call(lambda: self.player._page.url if self.player._alive() else "", timeout=5)
+        except Exception:  # noqa: BLE001
+            return ""
+
     def browse(self, req: Action):
         with self._lock:
             if not hasattr(self.player, "call"):
@@ -316,6 +322,33 @@ class Recorder:
             if req.action in ("previous", "next"):
                 target = self.player.call(lambda: self.sites.run(self.player, req))["target"]
                 req = Action(action="watch", url=target)
+            # 검색·회차 목록은 재생 페이지를 갈아치우지 않는다.
+            # Reanime 공개 HTML로 목록만 읽고, 실패했을 때만 브라우저로 연다.
+            if req.action in ("search", "episodes") and (
+                    reanime.matches(req.url) or not req.url):
+                current_url = self._current_page_url()
+                playing = bool((self.player.state() or {}).get("found"))
+                try:
+                    if req.action == "search":
+                        return reanime.search_http(req.value)
+                    target_url = req.url or current_url
+                    if not reanime.slug(target_url):
+                        raise RecorderError("먼저 작품을 검색해 선택하거나 재생 중인 작품이 있어야 합니다")
+                    return reanime.listing_http(
+                        target_url,
+                        current=reanime.episode(current_url)
+                        if reanime.slug(current_url) == reanime.slug(target_url) else None)
+                except RecorderError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - HTML 구조 변경 등
+                    if playing:
+                        # 브라우저로 열면 지금 재생이 끊긴다. 끊지 않고 이유를 알린다.
+                        raise RecorderError(
+                            f"탐색 목록을 읽지 못했습니다 ({str(exc)[:160]}). "
+                            "재생을 끊지 않기 위해 페이지는 그대로 뒀습니다") from exc
+                    self.event(f"탐색 HTML 읽기 실패, 브라우저로 엽니다: {exc}", "error")
+                    if not req.url:
+                        req = Action(action=req.action, url=current_url, value=req.value)
             if req.url:
                 if req.action == "quality":
                     raise ValueError("화질은 현재 영상에서만 선택할 수 있습니다")
@@ -466,11 +499,22 @@ class Recorder:
             return {"text": "", "time": None, "source": None, "tracks": []}
         return self.player.caption() or {"text": "", "time": None, "source": None, "tracks": []}
 
-    def set_caption_track(self, index: int) -> dict:
+    def caption_tracks(self) -> dict:
+        """자막 트랙 목록. 플레이어 설정 메뉴까지 열어 읽는다."""
+        if not hasattr(self.player, "caption_tracks"):
+            return {"tracks": [], "message": "이 브라우저는 자막 목록을 지원하지 않습니다"}
+        try:
+            return self.player.caption_tracks()
+        except Exception as e:  # noqa: BLE001
+            raise RecorderError(str(e))
+
+    def set_caption_track(self, index: int = -2, label: str = "", language: str = "") -> dict:
         if not hasattr(self.player, "set_caption_track"):
             raise RecorderError("이 브라우저는 자막 트랙 변경을 지원하지 않습니다")
         try:
-            return self.player.set_caption_track(index)
+            return self.player.set_caption_track(index, label=label, language=language)
+        except RecorderError:
+            raise
         except Exception as e:  # noqa: BLE001
             raise RecorderError(str(e))
 

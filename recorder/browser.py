@@ -59,17 +59,114 @@ _CAPTION = """(v) => {
     }
   }
   const sels = ['.jw-captions', '.jw-text-track-cue', '.vjs-text-track-display',
-                '[class*="caption" i]', '[class*="subtitle" i]', '[class*="subtitles" i]'];
+                '.plyr__captions', '.art-subtitle', '.shaka-text-container',
+                '[class*="caption" i]', '[class*="subtitle" i]', '[class*="cue" i]'];
   for (const sel of sels) {
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
+      // 설정 메뉴 항목·버튼은 자막이 아니다. 자막은 화면 아래쪽에 뜬다.
+      if (el.closest('button, li, [role="menu"], [role="menuitem"], select')) continue;
+      if (r.top < innerHeight * 0.35) continue;
       const text = clean(el.innerText || el.textContent);
-      if (text && text.length <= 300)
+      if (text && text.length <= 300 &&
+          !/^(english|korean|한국어|off|subtitles?|captions?)$/i.test(text))
         return {text, time: v.currentTime || 0, source: 'dom', tracks};
     }
   }
   return {text: '', time: v.currentTime || 0, source: null, tracks};
+}"""
+
+# 플레이어 설정 메뉴 조작: Reanime 등은 textTrack 모드만 바꿔서는 자막이 안 바뀐다.
+# 설정(톱니) → Subtitles → 언어 항목을 실제로 눌러야 플레이어 상태가 바뀐다.
+_CAPTION_MENU = r"""async (v, arg) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const norm = t => (t || '').replace(/\s+/g, ' ').trim();
+  const visible = el => { const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden'; };
+  const clickEl = el => { for (const type of ['pointerdown','mousedown','pointerup','mouseup','click'])
+    el.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window})); };
+  const clickables = () => [...document.querySelectorAll(
+    'button, [role="button"], [role="menuitem"], [role="option"], li, a, div[class*="item" i], div[class*="option" i]')]
+    .filter(visible);
+  const itemText = el => norm(el.innerText || el.textContent).slice(0, 60);
+  const selected = el => el.getAttribute('aria-checked') === 'true' ||
+    el.getAttribute('aria-selected') === 'true' ||
+    /(^|[-_ ])(active|selected|checked|current|on)([-_ ]|$)/i.test(el.className || '') ||
+    !!el.querySelector('[class*="check" i], svg[class*="check" i]');
+  const BAD = /quality|speed|playback|audio|1080|720|480|360|^[0-9.]+x$|autoplay|loop/i;
+  const collect = () => {
+    const seen = new Map();
+    for (const el of clickables()) {
+      const t = itemText(el);
+      if (!t || t.length > 40 || BAD.test(t)) continue;
+      if (/^(subtitles?|captions?|자막|settings?|설정)$/i.test(t)) continue;
+      if (el.querySelector('video')) continue;
+      // 언어 항목으로 보이는 것만: 자막 메뉴가 열려 있을 때 수집한다
+      if (!seen.has(t.toLowerCase()))
+        seen.set(t.toLowerCase(), {label: t, selected: selected(el), el});
+    }
+    return [...seen.values()];
+  };
+  const findByText = (re) => clickables().find(el => re.test(itemText(el)) && itemText(el).length <= 40);
+  const settingsBtn = () => {
+    const cands = clickables().map(el => {
+      const hint = [el.getAttribute('aria-label'), el.title, el.className, el.id,
+                    el.getAttribute('data-plyr')].join(' ');
+      let score = 0;
+      if (/settings?|gear/i.test(hint)) score += 5;
+      if (/subtitle|caption|\bcc\b/i.test(hint)) score += 4;
+      if (/jw-icon-settings|vjs-menu-button|art-control-setting|plyr__control/i.test(hint)) score += 3;
+      return {el, score};
+    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+    return cands[0]?.el || null;
+  };
+  const closeMenu = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    await sleep(200);
+  };
+  const openSubtitles = async () => {
+    // 이미 언어 목록이 열려 있으면 그대로 쓴다
+    let items = collect();
+    const looksLikeLangs = items.some(i => /english|korean|한국|off|forced/i.test(i.label));
+    if (looksLikeLangs && items.length >= 2) return {items, via: 'menu-open'};
+    const btn = settingsBtn();
+    if (!btn) return {items: [], via: null, error: '플레이어 설정 버튼을 찾지 못했습니다'};
+    clickEl(btn); await sleep(500);
+    const sub = findByText(/^(subtitles?|captions?|자막)(\s|$|:)/i) ||
+                findByText(/subtitles?|captions?/i);
+    if (sub) { clickEl(sub); await sleep(500); }
+    items = collect();
+    return {items, via: 'menu'};
+  };
+  const aliases = (label, language) => {
+    const out = [label, language].filter(Boolean).map(x => x.toLowerCase());
+    const blob = out.join(' ');
+    if (/korean|한국|\bko\b/.test(blob)) out.push('korean', '한국어', '한국', 'ko');
+    if (/english|영어|\ben\b/.test(blob)) out.push('english', '영어', 'en');
+    if (/off|끄기|none/.test(blob) || arg.index === -1) out.push('off', '끄기', 'none', 'disabled');
+    return out;
+  };
+  const opened = await openSubtitles();
+  const items = opened.items || [];
+  const tracks = items.map((i, n) => ({index: n, label: i.label, language: '',
+    mode: i.selected ? 'showing' : 'hidden', source: 'menu'}));
+  if (arg.mode === 'list') { await closeMenu(); return {tracks, via: opened.via, error: opened.error || ''}; }
+  const want = aliases(arg.label, arg.language);
+  const hit = items.find(i => want.some(w => i.label.toLowerCase() === w)) ||
+              items.find(i => want.some(w => w.length >= 2 && i.label.toLowerCase().includes(w)));
+  if (!hit) { await closeMenu();
+    return {tracks, via: opened.via, ok: false,
+            error: opened.error || ('자막 메뉴에서 "' + (arg.label || arg.language || '') + '" 항목을 찾지 못했습니다')}; }
+  clickEl(hit.el); await sleep(600);
+  const after = collect();
+  const now = after.find(i => i.label === hit.label);
+  await closeMenu();
+  return {tracks: after.map((i, n) => ({index: n, label: i.label, language: '',
+            mode: i.selected ? 'showing' : 'hidden', source: 'menu'})),
+          via: 'menu', ok: true, applied: hit.label,
+          verified: !!(now && now.selected)};
 }"""
 
 _FILL_CSS = ("position:fixed!important;inset:0!important;left:0!important;top:0!important;"
@@ -350,15 +447,84 @@ class BrowserController:
         except Exception:  # noqa: BLE001 - 자막 실패가 재생을 막으면 안 된다
             return None
 
-    def set_caption_track(self, index: int) -> dict:
-        """자막 트랙 선택. -1이면 전부 끈다. 폰 CC 설정에서 호출."""
-        js = """(v, idx) => {
-            const tracks = [...(v.textTracks || [])];
-            tracks.forEach((t, i) => { t.mode = i === idx ? 'showing' : 'disabled'; });
-            return tracks.map((t, i) =>
-              ({index: i, label: t.label || '', language: t.language || '', mode: t.mode}));
-        }"""
-        return {"tracks": self.call(lambda: self._with_video(js, index), timeout=10)}
+    def caption_tracks(self) -> dict:
+        """자막 트랙 목록: textTrack + 플레이어 설정 메뉴 항목을 합쳐 돌려준다.
+
+        메뉴를 잠깐 열어 읽으므로 몇 초 걸릴 수 있다. 영상은 fill 상태라
+        메뉴가 녹화 화면 위에 드러나지 않는다.
+        """
+        def get():
+            if not self._alive():
+                return {"tracks": [], "message": "녹화용 브라우저가 열려 있지 않습니다"}
+            found = self._find_video()
+            if not found:
+                return {"tracks": [], "message": "페이지에서 영상을 찾지 못했습니다"}
+            _, el = found
+            try:
+                base = el.evaluate(_CAPTION)
+                menu = el.evaluate(_CAPTION_MENU, {"mode": "list", "index": -2,
+                                                   "label": "", "language": ""})
+            finally:
+                el.dispose()
+            tracks, seen = [], set()
+            for t in (base.get("tracks") or []) + (menu.get("tracks") or []):
+                key = (t.get("label") or t.get("language") or "").strip().lower()
+                if key and key in seen:
+                    continue
+                seen.add(key)
+                tracks.append({**t, "index": len(tracks)})
+            message = "" if tracks else (menu.get("error") or
+                        "자막 트랙이 없습니다. 하드섭이거나 이 회차에 자막이 없을 수 있습니다")
+            return {"tracks": tracks, "message": message, "via": menu.get("via")}
+        return self.call(get, timeout=20)
+
+    def set_caption_track(self, index: int = -2, label: str = "", language: str = "") -> dict:
+        """자막 변경. 플레이어 메뉴를 실제로 눌러 바꾸고, 안 되면 textTrack/API로.
+
+        -1 또는 label='끄기'면 끈다. 한글자막은 label='Korean'으로 온다.
+        """
+        def do():
+            if not self._alive():
+                raise BrowserError("녹화용 브라우저가 열려 있지 않습니다")
+            found = self._find_video()
+            if not found:
+                raise BrowserError("페이지에서 영상을 찾지 못했습니다")
+            _, el = found
+            try:
+                # 1) 플레이어 설정 메뉴 조작 (Reanime에서 실제로 먹히는 경로)
+                menu = el.evaluate(_CAPTION_MENU, {"mode": "set", "index": index,
+                                                   "label": label, "language": language})
+                if menu.get("ok"):
+                    return {"tracks": menu.get("tracks") or [], "ok": True, "via": "menu",
+                            "message": f"자막 변경: {menu.get('applied')}" +
+                                       ("" if menu.get("verified") else " (선택 표시 확인은 못 했습니다)")}
+                # 2) textTrack 모드 + 플레이어 API
+                js = """(v, a) => {
+                    const tracks = [...(v.textTracks || [])];
+                    let hit = -1;
+                    tracks.forEach((t, i) => {
+                      const name = ((t.label || '') + ' ' + (t.language || '')).toLowerCase();
+                      const want = (a.label + ' ' + a.language).toLowerCase().trim();
+                      if (a.index === i || (want && name.includes(want.split(' ')[0]))) hit = i;
+                    });
+                    tracks.forEach((t, i) => { t.mode = i === hit ? 'showing' : 'disabled'; });
+                    try { window.jwplayer && jwplayer().setCurrentCaptions(hit + 1); } catch (e) {}
+                    try { const p = window.videojs && videojs.getPlayers &&
+                        Object.values(videojs.getPlayers())[0];
+                      if (p) [...p.textTracks()].forEach((t, i) => t.mode = i === hit ? 'showing' : 'disabled');
+                    } catch (e) {}
+                    return {hit, tracks: tracks.map((t, i) => ({index: i, label: t.label || '',
+                      language: t.language || '', mode: t.mode, source: 'track'}))};
+                }"""
+                direct = el.evaluate(js, {"index": index, "label": label, "language": language})
+                if direct.get("hit", -1) >= 0 or index == -1:
+                    return {"tracks": direct.get("tracks") or [], "ok": True, "via": "track",
+                            "message": "자막 트랙 변경"}
+                raise BrowserError(menu.get("error") or
+                                   "자막을 바꾸지 못했습니다. 이 회차에 해당 자막이 없을 수 있습니다")
+            finally:
+                el.dispose()
+        return self.call(do, timeout=25)
 
     def pause(self) -> None:
         self.call(lambda: self._with_video("v => v.pause()"), timeout=10)

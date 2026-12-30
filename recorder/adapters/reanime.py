@@ -1,5 +1,7 @@
 """Reanime의 공개 검색·회차 링크와 플레이어 제목을 사용한다."""
+import html as html_lib
 import re
+import urllib.request
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..library import RecorderError, safe_filename
@@ -294,6 +296,108 @@ def listing(page):
     count = int(total) if total and total.isdecimal() else None
     heading = page.title().split(" - Episode ")[0]
     return dict(episodes=list(links.values()), base=link(key, ""), count=count,
+                current=episode(page.url),
+                title=(display_title(heading) or heading) + (f" · {count}화" if count else ""))
+
+
+# ---- 재생을 끊지 않는 탐색 -------------------------------------------------
+# 검색·회차 목록을 전용 브라우저에서 열면 지금 재생 중인 페이지가 갈아치워진다.
+# 공개 페이지 HTML을 직접 읽어 목록만 가져오고, 재생 페이지는 건드리지 않는다.
+# HTML 구조가 바뀌어 못 읽으면 호출 쪽이 브라우저 방식으로 되돌아간다.
+
+def _fetch(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    })
+    with urllib.request.urlopen(req, timeout=12) as res:
+        return res.read(4_000_000).decode("utf-8", "replace")
+
+
+def _text(fragment):
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", fragment or ""))).strip()
+
+
+def parse_search_html(page_html):
+    """검색 결과 HTML에서 작품 카드만 뽑는다. (브라우저 search()와 같은 형태)"""
+    results = {}
+    for m in re.finditer(r'<a\b[^>]*href="(/anime/[a-zA-Z0-9_-]+/?)"[^>]*>(.*?)</a>',
+                         page_html or "", re.S | re.I):
+        url = HOME + m.group(1)
+        key = slug(url)
+        if not key or key in results:
+            continue
+        body = m.group(2)
+        alt = re.search(r'<img\b[^>]*\balt="([^"]*)"', body, re.I)
+        h3 = re.search(r"<h3\b[^>]*>(.*?)</h3>", body, re.S | re.I)
+        title = _text(alt.group(1) if alt else "") or _text(h3.group(1) if h3 else "")
+        if not title:
+            continue
+        row = {"url": url, "title": title}
+        display = display_title(title)
+        if display:
+            row["display"] = display
+        results[key] = row
+    return list(results.values())
+
+
+def search_http(query):
+    """브라우저를 건드리지 않는 검색. 실패하면 예외를 올려 호출 쪽이 판단한다."""
+    query = (query or "").strip()
+    if not query:
+        raise RecorderError("Reanime 검색어를 입력하세요")
+    translated = translate_query(query)
+    rows = parse_search_html(_fetch(HOME + "/search?" + urlencode({"q": translated})))
+    retry = short_query(translated)
+    if not rows and retry:
+        rows = parse_search_html(_fetch(HOME + "/search?" + urlencode({"q": retry})))
+    if not rows:
+        hint = f" (변환된 검색어: {translated})" if translated != query else ""
+        raise ValueError(f"'{query}' 검색 결과가 없습니다{hint}. "
+                         "영문 또는 로마자 제목으로 다시 검색하세요 (예: Bleach, Frieren)")
+    if "천년혈전" in query:
+        rows.sort(key=lambda r: "thousand-year" not in r["title"].lower())
+    return {"results": rows, "title": f"Reanime · 검색 결과 {len(rows)}개"}
+
+
+def parse_listing_html(page_html, key):
+    links = {}
+    for m in re.finditer(r'<a\b([^>]*)>(.*?)</a>', page_html or "", re.S | re.I):
+        attrs, body = m.group(1), m.group(2)
+        ep = re.search(r'data-episode="([^"]+)"', attrs)
+        href = re.search(r'href="([^"]+)"', attrs)
+        if not ep or not href:
+            continue
+        n = ep.group(1)
+        url = href.group(1)
+        if url.startswith("/"):
+            url = HOME + url
+        if slug(url) != key or episode(url) != n or n in links:
+            continue
+        h3 = re.search(r"<h3\b[^>]*>(.*?)</h3>", body, re.S | re.I)
+        label = _text(h3.group(1) if h3 else "") or _text(body) or n
+        if not re.match(r"^0*" + re.escape(n) + r"(?:\. |$)", label):
+            label = f"{n}. {label}"
+        links[n] = dict(url=link(key, n), title=label[:180])
+    return links
+
+
+def listing_http(url, current=None):
+    """회차 목록을 HTML로 읽는다. url은 작품/시청 주소, current는 지금 회차."""
+    key = slug(url or "")
+    if not key:
+        raise RecorderError("Reanime 작품을 먼저 검색해 선택하세요")
+    page_html = _fetch(link(key, episode(url) or current or "1"))
+    links = parse_listing_html(page_html, key)
+    if not links:
+        raise ValueError("현재 작품과 일치하는 회차 카드가 없습니다")
+    total = re.search(r">\s*Episodes\s*</h2>\s*<[^>]+>\s*(\d+)\s*<", page_html)
+    count = int(total.group(1)) if total else None
+    title_m = re.search(r"<title>(.*?)</title>", page_html, re.S | re.I)
+    heading = _text(title_m.group(1) if title_m else "").split(" - Episode ")[0]
+    return dict(episodes=list(links.values()), base=link(key, ""), count=count,
+                current=current or episode(url),
                 title=(display_title(heading) or heading) + (f" · {count}화" if count else ""))
 
 

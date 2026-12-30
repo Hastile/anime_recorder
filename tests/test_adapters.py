@@ -162,3 +162,26 @@ def test_reanime_short_query(translated, expected):
 def test_reanime_display_title(title, expected):
     from recorder.adapters import reanime as r
     assert r.display_title(title) == expected
+
+
+def test_reanime_http_parse_search_and_listing():
+    """탐색 HTML 파싱: 재생 페이지를 건드리지 않고 목록만 읽는다."""
+    from recorder.adapters import reanime as r
+    search_html = """
+    <a href="/anime/frieren"><img alt="Frieren: Beyond Journey's End"><h3>Frieren</h3></a>
+    <a href="/anime/frieren"><h3>dup</h3></a>
+    <a href="/anime/bleach-tybw"><h3>Bleach: Thousand-Year Blood War</h3></a>
+    <a href="https://evil.example/anime/x"><h3>evil</h3></a>"""
+    rows = r.parse_search_html(search_html)
+    assert [x["title"] for x in rows] == [
+        "Frieren: Beyond Journey's End", "Bleach: Thousand-Year Blood War"]
+    assert rows[0]["display"] == "장송의 프리렌"
+    listing_html = """
+    <h2>Episodes</h2><span>1200</span>
+    <a data-episode="488" href="/watch/one-piece?ep=488"><h3>The Final Blow</h3></a>
+    <a data-episode="489" href="/watch/one-piece?ep=489"><h3>489. Shanks</h3></a>
+    <a data-episode="1" href="/watch/other?ep=1"><h3>other</h3></a>"""
+    links = r.parse_listing_html(listing_html, "one-piece")
+    assert list(links) == ["488", "489"]
+    assert links["488"]["title"].startswith("488. ")
+    assert links["489"]["url"].endswith("ep=489")

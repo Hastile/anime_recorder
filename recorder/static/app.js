@@ -107,16 +107,16 @@ click("#confirm-pin", async () => {
   } catch(e) {text("#pair-message",e.message);}
 });
 
-function go(name) {  // 하단 시트 열기/닫기. 플레이어는 항상 뒤에 남아 있다.
+function go(name) {  // 시트(자막/녹화본/상태) 열기/닫기. 탐색은 메인 화면에 항상 있다.
   sheet = name;
   document.querySelectorAll(".sheet").forEach(s => s.hidden = s.id !== name);
   $("#sheet-backdrop").hidden = !name;
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.sheet === name));
-  if (name === "sites") act(loadSites);
+  document.querySelectorAll("nav button[data-sheet]").forEach(b => b.classList.toggle("on", b.dataset.sheet === name));
   if (name === "list") act(loadFiles);
   if (name === "health") preview();
 }
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(sheet === b.dataset.sheet ? null : b.dataset.sheet));
+document.querySelectorAll("nav button[data-sheet]").forEach(b => b.onclick = () => go(sheet === b.dataset.sheet ? null : b.dataset.sheet));
+click("#nav-explore", () => { go(null); $("#sites").scrollIntoView({behavior: "smooth"}); $("#query").focus({preventScroll: true}); });
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => go(null));
 $("#sheet-backdrop").onclick = () => go(null);
 click("#mixer",() => {
@@ -224,8 +224,6 @@ function renderStatus() {
   dot("#dot-obs", obs.connected, false);
   dot("#dot-browser", b.alive, false);
   dot("#dot-audio", a.route_checked, !a.error);
-  const idleHome = !p?.found && !obs.recording;
-  $("#home").hidden = !idleHome;  // 최근 목록은 비디오 아래에, 겹치지 않게
   $("#stage-msg").hidden = document.body.classList.contains("streaming");
   text("#conn",obs.connected ? "OBS 연결" : "OBS 끊김");
   $("#conn").className = obs.connected?"ok":"bad";
@@ -243,7 +241,7 @@ function renderStatus() {
   $("#progress").value = p?.duration ? p.time/p.duration : 0;
   text("#play",p?.found && !p.paused ? "일시정지":"재생");
   for (const id of ["#back","#forward","#play"]) $(id).disabled = !p?.found;
-  for (const id of ["#prev","#next"]) $(id).disabled = !p?.found || obs.recording;
+  for (const id of ["#prev","#next","#episode-list"]) $(id).disabled = obs.recording;
   text("#pause",obs.paused?"녹화 재개":"녹화 일시정지");
   $("#rename").disabled = !session;
   if (session && $("#live-title").dataset.id !== session.id) {
@@ -311,11 +309,33 @@ function renderBrowse(view) {
   $("#range").hidden = !view.range;
   if (view.range) {
     const jump = $("#jump");
-    jump.placeholder = "1~" + view.range.count + "화"; jump.max = view.range.count; jump.value = "";
-    for (const [id, mode] of [["#show-range", "episodes"], ["#jump-play", "watch"]])
-      click(id, () => jump.value && jump.reportValidity() ? siteAction(mode, view.range.base + jump.value) : toast("회차 번호를 확인하세요"));
+    jump.placeholder = "1~" + view.range.count + "화 중 바로 이동"; jump.max = view.range.count; jump.value = "";
+    click("#jump-play", () => {
+      const n = Number(jump.value);
+      if (!jump.value || n < 1 || n > view.range.count) return toast("1~" + view.range.count + "화 사이 번호를 입력하세요");
+      siteAction("watch", view.range.base + jump.value);
+    });
+    // 긴 작품은 100화 구간 칩으로 목록을 바로 만든다(서버 호출 없음).
+    const chips = $("#range-chips");
+    chips.replaceChildren();
+    if (view.range.count > 100) {
+      for (let from = 1; from <= view.range.count; from += 100) {
+        const to = Math.min(from + 99, view.range.count);
+        const b = document.createElement("button");
+        b.textContent = from + "–" + to;
+        b.onclick = () => renderBrowse({...view, generated: [from, to],
+          items: Array.from({length: to - from + 1}, (_, i) =>
+            ({url: view.range.base + (from + i), title: (from + i) + "화"}))});
+        chips.append(b);
+      }
+    }
   }
   setList("#results", view.items, item => siteAction(view.next, item.url));
+  if (view.current)  // 지금 보는 회차 표시
+    [...$("#results").children].forEach((b, i) => {
+      const ep = (view.items[i]?.url.match(/[?&]ep=([0-9.]+)/) || [])[1];
+      if (ep === String(view.current)) { b.classList.add("current"); b.textContent += " · 재생 중"; }
+    });
 }
 click("#site-back", () => { const prev = browseStack.pop(); if (prev) renderBrowse(prev); });
 async function loadSites() {
@@ -323,7 +343,6 @@ async function loadSites() {
   sites = data.sites;
   $("#site-list").replaceChildren(option("저장한 사이트",""),...sites.map((s,i) => option(new URL(s.home).host,String(i))));
   setList("#recent",data.recent,item => siteAction("watch",item.url));
-  setList("#home-recent",data.recent,item => siteAction("watch",item.url));
 }
 $("#site-list").onchange = e => {
   const s = sites[e.target.value]; if (!s) return;
@@ -355,9 +374,11 @@ async function siteAction(action,url="",value="") {
         items: r.results || r.episodes,
         next: r.results ? "episodes" : "watch",
         status: r.title || "완료",
-        range: r.base && r.count > (r.episodes?.length || 0) ? {base: r.base, count: r.count} : null,
+        current: r.current || null,
+        // 특정 화수 이동은 목록이 다 보여도 항상 연다.
+        range: r.base && r.count ? {base: r.base, count: r.count} : null,
       });
-      $("#sites").scrollTo(0, 0);
+      $("#sites").scrollIntoView({behavior: "smooth"});
     }
     if (r.qualities) {
       $("#quality").disabled = !r.qualities.length;
@@ -365,7 +386,9 @@ async function siteAction(action,url="",value="") {
     }
     if (["watch","next","previous"].includes(action)) {
       $("#url").value = ""; $("#start-at").value = ""; $("#automatic").checked=true; go(null);
+      window.scrollTo({top: 0, behavior: "smooth"});
       window.ensureStream?.();  // 재생 시작이 곧 소리 켜기
+      setTimeout(() => loadCcTracks(true), 2500);  // 한글자막 우선 적용
     }
     await refresh();
   } catch(e) {text("#site-status",e.message); toast(e.message,true);}
@@ -381,8 +404,7 @@ click("#rea",()=>{
   text("#site-status","Reanime · 영문 또는 자주 쓰는 한글 작품명으로 검색");
 });
 $("#query").onkeydown=e=>{if(e.key==="Enter" && !e.isComposing) $("#search").click();};
-click("#home-search",() => { $("#query").value = $("#home-query").value; go("sites"); $("#search").click(); });
-$("#home-query").onkeydown=e=>{if(e.key==="Enter" && !e.isComposing) $("#home-search").click();};
+click("#episode-list", () => siteAction("episodes", ""));  // 지금 작품 회차 목록(재생 유지)
 for (const name of ["discover","search","episodes","watch"])
   click("#"+name,() => siteAction(name,$("#address").value.trim(),$("#query").value.trim()));
 click("#prev",() => siteAction("previous"));
@@ -460,36 +482,79 @@ act(loadSites);
 setInterval(() => !document.hidden && refresh(), 1500);
 // 자막 오버레이: PC 플레이어의 소프트 자막을 따로 받아 영상 위에 얹는다.
 // 영상 스트림 지연만큼 늦춰 표시해야 입모양과 맞는다.
+// 설정은 비디오 안 팝업이 아니라 큰 시트에서 한다.
 let captionText = "", captionTimer = null;
 const cc = {
   on: store.get("cc:on", "1") !== "0",
   size: store.get("cc:size", "17"),
-  track: store.get("cc:track", "-2"),  // -2 자동, -1 끄기, 그 외 트랙 번호
+  korean: store.get("cc:korean", "1") !== "0",  // 한글자막 우선
+  label: store.get("cc:label", ""),             // 마지막으로 고른 트랙 라벨
 };
+let ccTracks = [], ccAppliedFor = "";
 function applyCc() {
   $("#cc-on").checked = cc.on;
-  $("#cc-size").value = cc.size;
+  $("#cc-korean").checked = cc.korean;
   $("#caption").style.fontSize = cc.size + "px";
   $("#cc-btn").classList.toggle("off", !cc.on);
+  document.querySelectorAll("#cc-sizes button").forEach(b =>
+    b.classList.toggle("on", b.dataset.size === cc.size));
   if (!cc.on) { captionText = ""; $("#caption").hidden = true; }
 }
-click("#cc-btn", () => { $("#cc-panel").hidden = !$("#cc-panel").hidden; });
+click("#cc-btn", () => { go("cc-sheet"); loadCcTracks(false); });
 $("#cc-on").onchange = e => { cc.on = e.target.checked; store.set("cc:on", cc.on ? "1" : "0"); applyCc(); };
-$("#cc-size").onchange = e => { cc.size = e.target.value; store.set("cc:size", cc.size); applyCc(); };
-$("#cc-track").onchange = async e => {
-  cc.track = e.target.value; store.set("cc:track", cc.track);
-  if (cc.track !== "-2")
-    act(() => post("/api/player/caption/track", {index: Number(cc.track)}), "자막 트랙 변경");
-};
+$("#cc-korean").onchange = e => { cc.korean = e.target.checked; store.set("cc:korean", cc.korean ? "1" : "0"); if (cc.korean) loadCcTracks(true); };
+document.querySelectorAll("#cc-sizes button").forEach(b => b.onclick = () => {
+  cc.size = b.dataset.size; store.set("cc:size", cc.size); applyCc();
+});
+click("#cc-reload", () => loadCcTracks(false));
 applyCc();
-function renderCcTracks(tracks) {
-  const sel = $("#cc-track");
-  const key = (tracks || []).map(t => t.index + ":" + t.label + t.language).join("|");
-  if (sel.dataset.key === key) return;
-  sel.dataset.key = key;
-  sel.replaceChildren(option("자동", "-2"), option("끄기", "-1"),
-    ...(tracks || []).map(t => option(t.label || t.language || ("트랙 " + (t.index + 1)), String(t.index))));
-  sel.value = [...sel.options].some(o => o.value === cc.track) ? cc.track : "-2";
+const isKorean = t => /korean|한국/i.test((t.label || "") + " " + (t.language || ""));
+function renderCcTracks() {
+  const box = $("#cc-tracks");
+  box.replaceChildren();
+  const mk = (label, sub, selected, fn) => {
+    const b = document.createElement("button");
+    b.className = "cc-track" + (selected ? " on" : "");
+    b.innerHTML = "<span>" + esc(label) + "</span>" + (sub ? "<small>" + esc(sub) + "</small>" : "");
+    b.onclick = fn;
+    box.append(b);
+  };
+  mk("끄기", "", ccTracks.length > 0 && ccTracks.every(t => t.mode !== "showing"),
+     () => setCcTrack({index: -1, label: "끄기"}));
+  for (const t of ccTracks)
+    mk(t.label || t.language || ("트랙 " + (t.index + 1)),
+       isKorean(t) ? "한글자막" : (t.language || ""),
+       t.mode === "showing", () => setCcTrack(t));
+}
+async function setCcTrack(t) {
+  text("#cc-status", "자막 변경 중…");
+  try {
+    const r = await post("/api/player/caption/track",
+      {index: t.index ?? -2, label: t.label || "", language: t.language || ""});
+    cc.label = t.label || ""; store.set("cc:label", cc.label);
+    if (r.tracks?.length) { ccTracks = r.tracks; renderCcTracks(); }
+    text("#cc-status", r.message || "자막 변경 완료");
+    toast(r.message || "자막 변경 완료");
+    refresh();
+  } catch (e) { text("#cc-status", e.message); toast(e.message, true); }
+}
+async function loadCcTracks(autoApply) {
+  if (!token) return;
+  text("#cc-status", "플레이어 자막 메뉴에서 트랙을 읽는 중…");
+  try {
+    const r = await api("/api/player/caption/tracks");
+    ccTracks = r.tracks || [];
+    renderCcTracks();
+    text("#cc-status", r.message || (ccTracks.length
+      ? "트랙 " + ccTracks.length + "개 · 눌러서 변경" : "자막 트랙이 없습니다"));
+    // 한글자막 우선: 재생 시작 후 한 번만 자동 적용한다.
+    const title = state?.player?.title || "";
+    if (autoApply && cc.korean && ccTracks.length && ccAppliedFor !== title) {
+      const ko = ccTracks.find(isKorean);
+      if (ko && ko.mode !== "showing") { ccAppliedFor = title; await setCcTrack(ko); }
+      else if (ko) ccAppliedFor = title;
+    }
+  } catch (e) { text("#cc-status", e.message); }
 }
 async function pollCaption() {
   if (!cc.on) return;
@@ -499,7 +564,6 @@ async function pollCaption() {
   }
   try {
     const c = await api("/api/player/caption");
-    renderCcTracks(c?.tracks);
     const next = c?.text || "";
     if (next === captionText) return;
     captionText = next;

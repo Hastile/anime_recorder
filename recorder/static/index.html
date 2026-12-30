@@ -27,14 +27,6 @@
     <video id="stream" playsinline></video>
     <div id="stage-empty"><p id="stage-msg">재생하면 PC 화면과 소리가 여기로 옵니다</p></div>
     <div id="caption" hidden></div>
-    <button id="cc-btn" aria-label="자막 설정">CC</button>
-    <div id="cc-panel" hidden>
-      <label><input id="cc-on" type="checkbox" checked> 자막 표시</label>
-      <label>크기 <select id="cc-size" aria-label="자막 크기">
-        <option value="15">작게</option><option value="17" selected>보통</option>
-        <option value="20">크게</option><option value="24">아주 크게</option></select></label>
-      <label>트랙 <select id="cc-track" aria-label="자막 트랙"><option value="-2">자동</option></select></label>
-    </div>
     <button id="sound-chip" hidden>소리 켜기</button>
     <small id="stream-state" role="status"></small>
   </div>
@@ -44,12 +36,10 @@
     <progress id="progress" max="1" value="0"></progress>
     <div class="between"><time id="position">--:--</time><time id="duration">--:--</time></div>
     <div class="row"><button id="back">−10초</button><button id="play" class="mint">재생</button><button id="forward">+10초</button></div>
-    <div class="row"><button id="prev">이전화</button><select id="quality" aria-label="화질" disabled><option>화질</option></select><button id="next">다음화</button></div>
+    <div class="row"><button id="prev">이전화</button><button id="episode-list">회차 목록</button><button id="next">다음화</button></div>
+    <div class="row"><button id="cc-btn" aria-label="자막 설정">CC 자막</button><select id="quality" aria-label="화질" disabled><option>화질</option></select></div>
   </article>
-  <div id="home" hidden>
-    <div class="row"><input id="home-query" type="search" placeholder="작품명 · 예: 프리렌" aria-label="작품 검색"><button id="home-search">검색</button></div>
-    <h3>최근 본 영상</h3><div id="home-recent"></div>
-  </div>
+  <!-- REC는 재생 조작 바로 아래. 시크하다 바로 누를 수 있게 위로 올렸다. -->
   <div id="idle">
     <div class="row"><input id="title" placeholder="파일명 · 기본은 페이지 제목" aria-label="파일명"><select id="preset" aria-label="파일명 프리셋"></select></div>
     <button id="start" class="record">● REC</button>
@@ -69,29 +59,45 @@
   </div>
   <button id="warning" class="link" hidden></button>
   <div id="saved"></div>
+  <!-- 탐색은 시트 뒤에 숨기지 않고 메인 화면에 항상 둔다. 검색해도 재생은 안 끊긴다. -->
+  <section id="sites">
+    <div class="between"><h2>탐색</h2><button id="rea" class="mint">Reanime</button></div>
+    <div class="row"><input id="query" type="search" placeholder="작품명 · 예: 프리렌" aria-label="작품 검색"><button id="search">검색</button></div>
+    <div class="between"><button id="site-back" class="link" hidden>← 이전 목록</button><span></span></div>
+    <p id="site-status" role="status"></p>
+    <div id="range" hidden>
+      <div class="row"><input id="jump" type="number" min="1" inputmode="numeric" aria-label="회차 번호"><button id="jump-play" class="mint">그 화 재생</button></div>
+      <div id="range-chips"></div>
+    </div>
+    <div id="results"></div>
+    <h3>최근 본 영상</h3><div id="recent"></div>
+    <details><summary>사이트 주소 · 다른 사이트 · 구조 분석</summary>
+    <select id="site-list" aria-label="저장한 사이트"><option value="">저장한 사이트</option></select>
+    <input type="url" id="address" value="https://reanime.cz" placeholder="https://…" aria-label="사이트 주소">
+    <div class="row"><button id="watch" class="mint">PC에서 재생</button><button id="discover">구조 분석</button></div>
+    <div id="editor" hidden>
+      <p id="suggestions"></p><textarea id="spec" rows="12" spellcheck="false" aria-label="사이트 JSON"></textarea>
+      <button id="save-spec">규칙 저장</button>
+    </div>
+    <button id="episodes">이 주소의 에피소드 목록</button>
+    </details>
+  </section>
 </section>
 </main>
 
 <div id="sheet-backdrop" hidden></div>
-<section id="sites" class="sheet" hidden>
-  <div class="between"><h2>사이트 탐색</h2><button class="sheet-close" data-close>닫기</button></div>
-  <div class="between"><span></span><button id="rea" class="mint">Reanime</button></div>
-  <div class="row"><input id="query" type="search" placeholder="작품명 · 예: 프리렌"><button id="search">검색</button></div>
-  <details><summary>사이트 주소 · 다른 사이트 · 구조 분석</summary>
-  <select id="site-list" aria-label="저장한 사이트"><option value="">저장한 사이트</option></select>
-  <input type="url" id="address" value="https://reanime.cz" placeholder="https://…" aria-label="사이트 주소">
-  <div class="row"><button id="watch" class="mint">PC에서 재생</button><button id="discover">구조 분석</button></div>
-  <div id="editor" hidden>
-    <p id="suggestions"></p><textarea id="spec" rows="12" spellcheck="false" aria-label="사이트 JSON"></textarea>
-    <button id="save-spec">규칙 저장</button>
+<section id="cc-sheet" class="sheet" hidden>
+  <div class="between"><h2>자막</h2><button class="sheet-close" data-close>닫기</button></div>
+  <label class="cc-row"><span>자막 표시</span><input id="cc-on" type="checkbox" checked></label>
+  <label class="cc-row"><span>한글자막 우선</span><input id="cc-korean" type="checkbox" checked></label>
+  <h3>크기</h3>
+  <div class="row" id="cc-sizes">
+    <button data-size="15">작게</button><button data-size="17">보통</button>
+    <button data-size="20">크게</button><button data-size="24">아주 크게</button>
   </div>
-  <button id="episodes">이 주소의 에피소드 목록</button>
-  </details>
-  <div class="between"><button id="site-back" class="link" hidden>← 이전 목록</button><span></span></div>
-  <p id="site-status" role="status"></p>
-  <div class="row" id="range" hidden><input id="jump" type="number" min="1" aria-label="회차 번호"><button id="show-range">목록</button><button id="jump-play">재생</button></div>
-  <div id="results"></div>
-  <h3>최근 본 영상</h3><div id="recent"></div>
+  <div class="between"><h3>트랙</h3><button id="cc-reload" class="link">목록 새로고침</button></div>
+  <p id="cc-status" role="status">트랙을 불러오는 중…</p>
+  <div id="cc-tracks"></div>
 </section>
 <section id="list" class="sheet" hidden>
   <div class="between"><h2>녹화본 관리</h2><button class="sheet-close" data-close>닫기</button></div>
@@ -115,7 +121,7 @@
 </section>
 
 <nav>
-  <button data-sheet="sites">탐색</button>
+  <button id="nav-explore">탐색</button>
   <button data-sheet="list">녹화본</button>
   <button data-sheet="health">상태</button>
 </nav>
