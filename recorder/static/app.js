@@ -234,7 +234,7 @@ function renderStatus() {
   $("#stop").disabled = $("#pause").disabled = !session;
   text("#start",busy || state.starting ? "준비 중…" : "● REC");
   text("#timer",fmt(obs.duration_ms/1000));
-  text("#mode",obs.recording ? (obs.paused?"녹화 일시정지":"● 녹화 중") : "PC 플레이어");
+  text("#mode",obs.recording ? (session?.mode==="phone"?"폰 시청 · PC 녹화 중":"● 녹화 중")+(obs.paused?" · 일시정지":"") : "폰 시청 모드 · 스트림은 폴백");
   text("#playing",session?.title || p?.title || b.title || "재생할 영상을 선택하세요");
   if (!session) renderName();
   text("#position",fmt(p?.time)); text("#duration",fmt(p?.duration));

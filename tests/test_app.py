@@ -215,7 +215,8 @@ def test_live_start_compensates_for_setup_time(env, monkeypatch):
         t[0] += 6.0  # PC에서 페이지를 여는 데 6초
     player.open = slow_open
     client.post("/api/record/start", json={"url": "https://ex.com", "start_at": 300, "live": True})
-    assert player.time == 306 and player.calls[-1] == ("play", None)
+    # 준비 6초 보정 후 장면 앞 3초 리드
+    assert player.time == 303 and player.calls[-1] == ("play", None)
 
 
 def test_reanime_position_and_session(env):
@@ -256,3 +257,15 @@ def test_recent_has_korean_display(env):
                        "Bleach: Thousand-Year Blood War - The Calamity - Episode 5 | Re:ANIME")
     recent = client.get("/api/sites").json()["recent"]
     assert recent[0]["display"] == "블리치 천년혈전 편: 화진담 (4부)"
+
+
+def test_phone_live_session_mode_and_filename(env):
+    rec, obs, player, client, tmp = env
+    player.title = "Example Season 2 - Episode 4 | Re:ANIME"
+    s = client.post("/api/record/start", json={
+        "url": "https://reanime.cz/watch/show?ep=4&lang=sub",
+        "title": "폰 제목", "start_at": 571.83, "live": True, "lead_seconds": 3}).json()
+    assert s["mode"] == "phone" and s["lead_seconds"] == 3
+    assert s["title"].startswith("S2 E04 0928")
+    st = client.get("/api/status").json()
+    assert st["mode"] == "phone" and st["session"]["mode"] == "phone"
