@@ -27,6 +27,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+import warnings
 from fractions import Fraction
 
 from .library import RecorderError
@@ -35,6 +36,15 @@ AUDIO_RATE = 48000
 VIDEO_CLOCK = 90000
 
 log = logging.getLogger(__name__)
+
+# aiortc가 libvpx 인코더에 넘기는 partitions 옵션은 현재 PyAV/FFmpeg 조합에서
+# 쓰이지 않아 매 인코딩마다 UnusedOptionWarning이 찍힌다. 우리 코드가 설정한
+# 옵션이 아니므로 해당 경고만 좁게 걸러 로그 소음을 없앤다.
+warnings.filterwarnings(
+    "ignore",
+    message=r"The libvpx encoder did not use these options.*",
+    module=r"aiortc\.codecs\.vpx",
+)
 
 
 def pts_for(capture_ts: float, origin: float, clock: int) -> int:
@@ -353,9 +363,12 @@ class StreamManager:
                 elif state in ("failed", "closed"):
                     await self._close_peer(pc, video, audio)
 
-            await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=sdp_type))
-            answer = await pc.createAnswer()
-            await pc.setLocalDescription(answer)
+            # 오퍼 처리가 매달리면 폰 요청이 영원히 안 돌아와 재연결 표시가
+            # 멈춘 것처럼 보인다. 상한을 두고 실패로 돌려 재시도하게 한다.
+            await asyncio.wait_for(
+                pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=sdp_type)), 10)
+            answer = await asyncio.wait_for(pc.createAnswer(), 10)
+            await asyncio.wait_for(pc.setLocalDescription(answer), 10)
             # LAN/Tailscale host 후보만으로 닿으므로 ICE 수집 완료까지 기다려 한 번에 답한다.
             # 쓸모없는 인터페이스 바인드 시도가 수집을 늦춘다. 후보가
             # 하나라도 잡히면 최대 2초까지만 기다리고 답한다.
@@ -392,7 +405,8 @@ class StreamManager:
         video._inner.stop()
         audio._inner.stop()
         try:
-            await pc.close()
+            # 옛 피어 종료가 매달리면 새 오퍼 처리가 그 뒤에서 멈춘다.
+            await asyncio.wait_for(pc.close(), 3)
         except Exception:  # noqa: BLE001
             pass
         if last:

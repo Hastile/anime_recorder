@@ -3,6 +3,7 @@
 // 영상 실패 이유는 화면에 그대로 남긴다 (폴백 메시지에 덮이지 않게).
 (() => {
   let pc = null, statsTimer = null, frameTimer = null, attempts = 0, retry = null, wanted = false;
+  let connectTimer = null;
   let frameSeen = false, fallbackNote = "";
   const video = () => $("#stream");
   const message = (s) => text("#stream-state", s);
@@ -17,7 +18,7 @@
 
   function stop(reason = "") {
     wanted = false; frameSeen = false; fallbackNote = "";
-    clearTimeout(retry); clearInterval(statsTimer); clearInterval(frameTimer);
+    clearTimeout(retry); clearTimeout(connectTimer); clearInterval(statsTimer); clearInterval(frameTimer);
     const old = pc; pc = null; old?.close();
     const v = video(); v.pause(); v.srcObject = null;
     document.body.classList.remove("streaming");
@@ -70,6 +71,16 @@
     frameSeen = false;
     message(attempts ? "다시 연결 중 · " + attempts : "스트림 연결 중…");
     const peer = pc = new RTCPeerConnection();
+    // 연결이 매달리면(서버 오퍼 처리 지연 등) 표시가 "다시 연결 중 · 1"에서
+    // 영원히 멈춘다. 12초 안에 connected가 안 되면 끊고 다시 시도한다.
+    clearTimeout(connectTimer);
+    connectTimer = setTimeout(() => {
+      if (pc !== peer || !wanted || peer.connectionState === "connected") return;
+      attempts++;
+      message("연결 지연 · 다시 연결합니다");
+      pc = null; peer.close();
+      retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(attempts, 4)));
+    }, 12000);
     peer.addTransceiver("video", {direction: "recvonly"});
     peer.addTransceiver("audio", {direction: "recvonly"});
     peer.ontrack = (e) => {
@@ -82,6 +93,7 @@
     peer.onconnectionstatechange = () => {
       if (pc !== peer) return;
       if (peer.connectionState === "connected") {
+        clearTimeout(connectTimer);
         clearTimeout(disconnectTimer);
         attempts = 0;
         return;
@@ -118,6 +130,7 @@
         ]);
       }
       const answer = await api("/api/stream/offer", {method: "POST",
+        signal: AbortSignal.timeout(10000),
         body: {sdp: peer.localDescription.sdp, type: peer.localDescription.type}});
       if (pc !== peer) return;
       await peer.setRemoteDescription(answer);
@@ -139,8 +152,15 @@
         } catch { /* 통계 실패는 무시 */ }
       }, 2000);
     } catch (e) {
-      if (pc === peer) pc = null;
+      if (pc !== peer) return;  // 워치독/재연결이 이미 새 시도를 시작함
+      pc = null;
       peer.close();
+      if (wanted && attempts < 5 && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        attempts++;
+        message("연결 지연 · 다시 연결합니다");
+        retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(attempts, 4)));
+        return;
+      }
       // 스트림이 안 되면 소리만이라도 기존 PCM으로 폴백. 이유는 지우지 않는다.
       fallbackNote = "영상 실패 (" + e.message + ") · 소리만 연결됨";
       message(fallbackNote);

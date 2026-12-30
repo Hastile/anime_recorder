@@ -151,3 +151,15 @@ def test_stream_js_waits_for_candidates_and_grace():
     assert "8000" in js  # disconnected 유예
     main = (Path(__file__).parent.parent / "recorder/__main__.py").read_text()
     assert "_Mask" in main and "aioice" in main
+
+
+def test_no_libvpx_partitions_warning_and_reconnect_watchdog():
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    py = (root / "recorder/stream.py").read_text()
+    assert "The libvpx encoder did not use these options" in py
+    assert "filterwarnings" in py
+    assert "asyncio.wait_for(pc.close(), 3)" in py  # 옛 피어 종료가 새 오퍼를 막지 않음
+    js = (root / "recorder/static/stream.js").read_text()
+    assert "12000" in js and "AbortSignal.timeout(10000)" in js  # 매달림 워치독
+    assert "if (pc !== peer) return;  // 워치독" in js  # 옛 시도가 새 재연결을 죽이지 않음
