@@ -115,12 +115,29 @@ def profile_pids(profile_dir: Path) -> set[int]:
     pids = set()
     for p in psutil.process_iter(["pid", "cmdline"]):
         try:
-            cmd = " ".join(p.info["cmdline"] or []).lower()
+            args = [a.lower() for a in p.info["cmdline"] or []]
         except (psutil.Error, TypeError):
             continue
-        if f"--user-data-dir={key}" in cmd:
+        if f"--user-data-dir={key}" in args:
             pids.add(p.info["pid"])
+    for pid in list(pids):
+        try:
+            pids.update(c.pid for c in psutil.Process(pid).children(recursive=True))
+        except psutil.Error:
+            pass
     return pids
+
+
+def process_memory(pids):
+    import psutil
+
+    sizes = []
+    for pid in pids:
+        try:
+            sizes.append(psutil.Process(pid).memory_info().rss)
+        except psutil.Error:
+            pass
+    return sum(sizes) if sizes else None
 
 
 # ---------------------------------------------------------------------------

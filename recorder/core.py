@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import re
 import shutil
 import subprocess
 import threading
@@ -14,24 +12,16 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import Config
+from .audio import Audio
+from .adapters import Adapters, Action, origin, reanime
 from .isolation import (GLOBAL_AUDIO_KINDS, BrowserWindow, WindowControl, build_browser_cmd,
                         check_obs_setup, find_browser, popen_kwargs, profile_pids)
+from .library import Library, RecorderError, RecordingBusy, VIDEO_EXT, safe_filename
+from .isolation import process_memory, APP_AUDIO_KINDS, WINDOW_KINDS
 from .obs import ObsError
 from .sessions import Session, SessionStore
 
 log = logging.getLogger(__name__)
-
-VIDEO_EXT = {".mkv", ".mp4", ".mov", ".flv", ".ts", ".m4v"}
-_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-
-
-class RecorderError(RuntimeError):
-    pass
-
-
-def safe_filename(title: str, limit: int = 120) -> str:
-    name = _BAD_CHARS.sub("_", title).strip().rstrip(". ")
-    return name[:limit] or "녹화"
 
 
 def parse_time(text: str | float | None) -> float | None:
@@ -91,6 +81,7 @@ def make_player(cfg: Config):
     ctl = BrowserController(find_browser(b.executable), cfg.data_dir / "browser-profile",
                             size=b.window_size or None, position=b.window_position or None,
                             extra_args=b.extra_args)
+    ctl.video_timeout = b.video_timeout
     ctl.controllable = True
     return ctl
 
@@ -103,8 +94,14 @@ class Recorder:
         self.player = player if player is not None else make_player(cfg)
         self.win = windows or WindowControl()
         self._pid_finder = pid_finder or (lambda: profile_pids(cfg.data_dir / "browser-profile"))
+        local_obs = cfg.obs.host in {"localhost", "127.0.0.1", "::1"}
+        self.audio = Audio(cfg.audio, self._pid_finder, cfg.obs.port if local_obs else None)
+        if hasattr(self.player, "audio"):
+            self.player.audio = self.audio
         self._sleep = sleep
         self.sessions = SessionStore(cfg.data_dir / "sessions")
+        self.files = Library(self)
+        self.sites = Adapters(cfg.data_dir)
         self.browser: BrowserWindow | None = None
         self._isolation: tuple[float, list[dict]] = (0.0, [])
         self._lock = threading.RLock()
@@ -121,8 +118,8 @@ class Recorder:
 
     # ---- 상태 -------------------------------------------------------
     def status(self) -> dict:
-        st = self.obs.status()
         with self._lock:
+            st = self.obs.status()
             # OBS에서 직접 녹화를 멈춘 경우 정리
             if (self.active_id and st.connected and not st.recording and not self.starting
                     and time.monotonic() - self._active_since > 5):
@@ -130,38 +127,139 @@ class Recorder:
             active = self.sessions.get(self.active_id) if self.active_id else None
         rec_dir = self.obs.record_directory() if st.connected else None
         disk = None
-        if rec_dir and Path(rec_dir).exists():
+        try:
+            if not rec_dir:
+                raise OSError
             u = shutil.disk_usage(rec_dir)
             disk = {"free": u.free, "total": u.total}
+        except OSError:
+            pass
+        player = self.player.state() if not self.starting else None
+        pids = self._pid_finder()
+        browser = dict(alive=bool(pids), ram_bytes=process_memory(pids), tabs=[], url=None,
+                       title=(player or {}).get("title"))
+        if hasattr(self.player, "tabs") and not self.starting:
+            try:
+                browser["tabs"] = self.player.tabs()
+                current = next((t for t in browser["tabs"] if t["current"]), {})
+                browser.update(url=current.get("url"), title=current.get("title"))
+            except Exception as e:
+                browser["error"] = str(e)
+        report = list(self.isolation(max_age=2)) if st.connected else []
+        if rec_dir and self.cfg.recording.recordings_dir and Path(rec_dir).resolve() != Path(self.cfg.recording.recordings_dir).resolve():
+            report.append(dict(level="warn", msg="OBS 저장 폴더와 recordings_dir 설정이 다릅니다"))
+        details = self._bindings(report) if st.connected else {}
         return {
-            "obs": st.as_dict(),
+            "obs": dict(st.as_dict(), record_directory=rec_dir, **details),
+            "browser": browser,
+            "source": reanime.metadata(browser["url"], browser["title"]) if (player or {}).get("found") else None,
+            "audio": self.audio.status(),
+            "recordings_dir": self.cfg.recording.recordings_dir or rec_dir,
             "starting": self.starting,
             "session": active.__dict__.copy() if active else None,
-            "player": self.player.state() if (active or self.starting) else None,
+            "player": player,
             "controllable": getattr(self.player, "controllable", False),
             "stop_on_end": self.stop_on_end,
             "disk": disk,
             "events": list(self.events)[:8],
-            "isolation": self.isolation() if st.connected else [],
+            "isolation": report,
             "browser_window": self.browser.title if self.browser else None,
         }
 
+    def _bindings(self, report):
+        info = {"scene": None, "bindings": {}}
+        try:
+            info["scene"] = self.obs.scene_name()
+            items = self.obs.scene_items()
+            browser = self.browser
+            current = next((w for w in self.win.find_windows({browser.pid})
+                            if w.hwnd == browser.hwnd), None) if browser else None
+            for role, name, kinds in (("video", self.cfg.obs.video_source, WINDOW_KINDS),
+                                      ("audio", self.cfg.obs.audio_source, APP_AUDIO_KINDS)):
+                enabled = any(i.get("sourceName") == name and i.get("sceneItemEnabled")
+                              and i.get("inputKind") in kinds for i in items)
+                binding = dict(name=name, enabled=enabled, bound=False, window=None)
+                info["bindings"][role] = binding
+                if not enabled:
+                    report.append(dict(level="warn", msg=f"현재 장면에서 {name or role} 소스가 비활성 또는 누락됨"))
+                    continue
+                window = self.obs.window(name)
+                binding.update(window=window, bound=bool(current and window == current.obs_value))
+                if not binding["bound"]:
+                    report.append(dict(level="warn", msg=f"{name} 전용 창 연결 미확인"))
+                if role == "audio":
+                    binding.update(muted=self.obs.is_muted(name), monitoring=self.obs.monitor(name))
+                    if binding["muted"]:
+                        report.append(dict(level="warn", msg=f"{name} 음소거 중"))
+                    if binding["monitoring"] != "OBS_MONITORING_TYPE_NONE":
+                        report.append(dict(level="warn", msg=f"{name} 오디오 모니터링을 끄세요"))
+        except ObsError as e:
+            report.append(dict(level="warn", msg=f"OBS 소스 연결 확인 실패: {e}"))
+        return info
+
     # ---- 녹화 -------------------------------------------------------
     def start(self, url: str = "", title: str = "", start_at: float | None = None,
-              stop_on_end: bool = True, live: bool = False) -> Session:
+              stop_on_end: bool = True, live: bool = False, current: bool = False,
+              scene_note: str = "", prefix: str | None = None, expected_episode: str = "") -> Session:
         """live: 폰에서 지금 재생 중인 위치를 보낸 경우. PC 준비에 걸린 시간만큼 앞으로 맞춘다."""
         requested = time.monotonic()
         with self._lock:
-            if self.starting or self.obs.status().recording:
+            status = self.obs.status()
+            if self.starting or self.active_id or status.recording:
                 raise RecorderError("이미 녹화 중입니다")
+            if not status.connected:
+                raise RecorderError("OBS WebSocket 연결을 확인하세요")
             self.starting = True
         try:
             playing = False
-            if url:
+            source = None
+            if expected_episode and (not current or live):
+                raise RecorderError("현재 선택한 회차에서만 자동 이름을 쓸 수 있습니다")
+            if current:
+                st = self.player.state() or {}
+                if not st.get("found"):
+                    raise RecorderError("현재 페이지에서 영상을 찾지 못했습니다")
+                if hasattr(self.player, "tabs"):
+                    url = next((t["url"] for t in self.player.tabs() if t["current"]), "")
+                else:
+                    url = getattr(self.player, "opened", "")
+                if not url:
+                    raise RecorderError("현재 영상 주소를 확인할 수 없습니다")
+                source = reanime.metadata(url, st.get("title"))
+                if expected_episode and (not source or expected_episode != f"{source['key']}:{source['episode']}"):
+                    raise RecorderError("선택한 회차가 변경됐습니다. 리모컨에서 확인 후 다시 눌러 주세요")
+                self.control("pause")
+                if start_at is not None:
+                    self.seek(to=start_at)
+                if source:
+                    start_at = (self.player.capture_position() if hasattr(self.player, "capture_position")
+                                else self.player.state()["time"])
+                    if hasattr(self.player, "tabs"):
+                        tab = next(t for t in self.player.tabs() if t["current"])
+                        if reanime.metadata(tab["url"], tab["title"]) != source:
+                            raise RecorderError("녹화 준비 중 회차가 변경됐습니다")
+                    source["duration"] = st.get("duration")
+                    proposed = reanime.filename(source, start_at, scene_note, prefix)
+                    title = title or proposed
+                else:
+                    start_at = st["time"] if start_at is None else start_at
+                    title = title or st.get("title", "")
+                if self.cfg.browser.fill_video:
+                    self.control("fill")
+                self._refresh_binding(self.browser)
+                playing = True
+            elif url:
                 playing = self._prepare(url, start_at)
                 if not title:
                     st = self.player.state() or {}
                     title = st.get("title") or ""
+            if url and hasattr(self.player, "audio"):
+                bindings = self._bindings([])["bindings"]
+                audio = bindings.get("audio", {})
+                if not self.audio.ready or not all(bindings.get(k, {}).get("bound") for k in ("audio", "video")):
+                    raise RecorderError("현재 씬의 녹화 창과 녹화 창 소리 활성화 및 연결을 확인하세요")
+                if audio.get("muted", True) or audio.get("monitoring") != "OBS_MONITORING_TYPE_NONE":
+                    raise RecorderError("OBS 앱 오디오 음소거 해제와 모니터링 끄기를 확인하세요")
             try:
                 self.obs.start()
             except ObsError as e:
@@ -176,26 +274,89 @@ class Recorder:
                 except Exception as e:  # noqa: BLE001
                     self.event(f"재생 시작 실패: {e}", "error")
             with self._lock:
-                s = self.sessions.create(title=title, url=url, start_at=start_at)
+                s = self.sessions.create(title=title, url=url, start_at=start_at, source=source)
                 self.active_id, self._active_since = s.id, time.monotonic()
                 self.stop_on_end = bool(stop_on_end and playing)
             self.event(f"녹화 시작: {s.title}")
             return s
+        except RecorderError:
+            raise
+        except Exception as exc:
+            raise RecorderError(f"녹화 준비 실패: {exc}") from exc
         finally:
             self.starting = False
 
-    def _prepare(self, url: str, start_at: float | None) -> bool:
-        """페이지를 열고 영상을 시작 위치에 맞춰 멈춰 둔다. 영상 조작이 되면 True."""
+    def control(self, name):
+        try:
+            getattr(self.player, name)()
+        except Exception as e:
+            raise RecorderError(f"{name} 조작 실패: {e}") from e
+
+    def browse(self, req: Action):
+        with self._lock:
+            if not hasattr(self.player, "call"):
+                raise RecorderError("사이트 탐색은 Playwright가 필요합니다")
+            if req.action != "quality" and (self.starting or self.active_id or self.obs.status().recording):
+                raise RecorderError("녹화 중에는 페이지를 바꿀 수 없습니다")
+            if req.action in ("previous", "next"):
+                target = self.player.call(lambda: self.sites.run(self.player, req))["target"]
+                req = Action(action="watch", url=target)
+            if req.url:
+                if req.action == "quality":
+                    raise ValueError("화질은 현재 영상에서만 선택할 수 있습니다")
+                target = reanime.destination(req)
+                self.browser = self._open_window(target, list_only=req.action == "episodes" and reanime.matches(target))
+            result = self.player.call(lambda: self.sites.run(self.player, req),
+                                      timeout=self.cfg.browser.video_timeout + 30)
+            if req.action == "watch":
+                self._refresh_binding(self.browser)
+                self.control("play")
+            return result
+
+    def _check_monitor(self):
+        if not self.obs.status().connected:
+            raise RecorderError("OBS가 연결되지 않아 모니터링 상태를 확인할 수 없습니다")
+        name = self.cfg.obs.audio_source
+        if not name or self.obs.monitor(name) != "OBS_MONITORING_TYPE_NONE":
+            raise RecorderError("OBS에서 녹화 창 소리 모니터링을 꺼 주세요")
+
+    def prepare_mixer(self):
+        with self._lock:
+            if self.starting or self.active_id or self.obs.status().recording:
+                raise RecorderError("녹화를 마친 뒤 설정하세요")
+            if not hasattr(self.player, "prepare_mixer"):
+                raise RecorderError("Playwright 전용 브라우저가 필요합니다")
+            self.browser = self._open_window(None)
+
+    def _open_window(self, url, *, list_only=False):
+        if url:
+            origin(url)
+        if isinstance(self.player, LegacyPlayer):
+            raise RecorderError("무음 경로를 확인하려면 Playwright가 필요합니다")
+        if url and hasattr(self.player, "audio"):
+            self._check_monitor()
+        if url and hasattr(self.player, "video_selector"):
+            self.player.video_selector = self.sites.spec(url).video or "video"
         b = self.cfg.browser
         prev_focus = self.win.foreground()
         before = {w.hwnd for w in self._browser_windows()}
         try:
-            self.player.open(url)
-        except Exception as e:  # noqa: BLE001
-            raise RecorderError(str(e))
+            if url:
+                if list_only:
+                    self.player.open(url, list_only=True)
+                else:
+                    self.player.open(url)
+            else:
+                self.player.prepare_mixer()
+        except Exception as e:
+            if b.send_to_back:
+                self.win.focus(prev_focus)
+            raise RecorderError(str(e)) from e
         found = None
-        for _ in range(int(b.wait_seconds / 0.5) or 1):
+        for _ in range((int(b.wait_seconds / 0.5) or 1) if self.win.ok else 0):
             found = next((w for w in self._browser_windows() if w.hwnd not in before), None)
+            if not found and self.browser:
+                found = next((w for w in self._browser_windows() if w.hwnd == self.browser.hwnd), None)
             if found:
                 break
             self._sleep(0.5)
@@ -204,6 +365,12 @@ class Recorder:
             self.win.send_to_back(found.hwnd)
             self.win.focus(prev_focus)
 
+        return found
+
+    def _prepare(self, url: str, start_at: float | None) -> bool:
+        """페이지를 열고 영상을 시작 위치에 맞춰 멈춰 둔다. 영상 조작이 되면 True."""
+        b = self.cfg.browser
+        found = self._open_window(url)
         playing = False
         if getattr(self.player, "controllable", False):
             if self.player.wait_for_video(b.video_timeout):
@@ -222,15 +389,24 @@ class Recorder:
         else:
             self._sleep(b.wait_seconds)
 
+        self._refresh_binding(found)
+        return playing
+
+    def _refresh_binding(self, found):
         if found:
             # 페이지가 로드된 뒤의 제목으로 다시 읽어서 OBS 소스에 연결
             self.browser = next((w for w in self._browser_windows() if w.hwnd == found.hwnd), found)
             self._bind_obs(self.browser)
         elif self.win.ok:
             self.event("녹화 창을 찾지 못해 OBS 소스를 자동 연결하지 못했습니다", "error")
-        return playing
 
     def stop(self, note: str = "녹화 종료") -> Session | None:
+        with self._lock:
+            if self.starting:
+                raise RecorderError("녹화를 준비하고 있습니다")
+            return self._stop(note)
+
+    def _stop(self, note):
         st = self.obs.status()
         if not st.recording:
             raise RecorderError("녹화 중이 아닙니다")
@@ -287,7 +463,7 @@ class Recorder:
         if self.cfg.browser.close_on_stop and (self.browser or s.url):
             self.player.close()
             self.browser = None
-        if s.output_path and self.cfg.recording.rename_to_title and s.title:
+        if output_path and self.cfg.recording.rename_to_title and s.title:
             threading.Thread(target=self._rename_file_later, args=(s.id,), daemon=True).start()
         return s
 
@@ -307,41 +483,36 @@ class Recorder:
             raise ValueError("이름을 입력하세요")
         with self._lock:
             s = self.sessions.get(sid)
-            s.title = title
-            self.sessions.save(s)
-            if sid == self.active_id:
-                return s  # 녹화가 끝나면 파일 이름에 반영
-        return self._rename_file(sid)
+            if sid == self.active_id or not s.output_path:
+                # 활성 녹화는 종료 후 적용할 제목만 예약한다.
+                s.title = title
+                self.sessions.save(s)
+                return s
+            return self._rename_file(sid, title)
 
-    def _rename_file(self, sid: str) -> Session:
+    def _rename_file(self, sid: str, title=None) -> Session:
         with self._lock:
             s = self.sessions.get(sid)
-            if not s.output_path or not Path(s.output_path).exists():
+            if not s.output_path:
                 return s
             src = Path(s.output_path)
-            base = safe_filename(s.title)
-            if src.stem == base:
-                return s
-            dst = src.with_name(base + src.suffix)
-            n = 2
-            while dst.exists():
-                dst = src.with_name(f"{base} ({n}){src.suffix}")
-                n += 1
-            os.replace(src, dst)
-            s.output_path = str(dst)
-            self.sessions.save(s)
-            return s
+            root = self.files.root()
+            if not src.is_relative_to(root):
+                raise RecorderError("OBS 파일이 관리 폴더 밖에 있습니다")
+            self.files.move(src.relative_to(root).as_posix(), title or s.title)
+            return self.sessions.get(sid)
 
     def _rename_file_later(self, sid: str) -> None:
         # OBS가 파일을 다 닫을 때까지 잠깐 기다리며 재시도
         for _ in range(10):
             try:
                 s = self._rename_file(sid)
-                self.event(f"저장: {Path(s.output_path).name}")
+                if s.output_path:
+                    self.event(f"저장: {Path(s.output_path).name}")
                 return
-            except PermissionError:
+            except (PermissionError, RecordingBusy):
                 time.sleep(1)
-            except OSError as e:
+            except (OSError, KeyError, ValueError, RecorderError) as e:
                 self.event(f"이름 변경 실패: {e}", "error")
                 return
         self.event("파일이 사용 중이라 이름을 바꾸지 못했습니다. 녹화본 목록에서 다시 시도하세요", "error")
@@ -371,6 +542,7 @@ class Recorder:
             return
         if not self.win.exists(w.hwnd):
             self.browser = None
+            self.audio.ready = False
             self.event("녹화 창이 닫혔습니다", "error")
         elif self.win.is_minimized(w.hwnd):
             self.win.restore_behind(w.hwnd)
@@ -404,6 +576,19 @@ class Recorder:
 
     # ---- 백그라운드 루프 ------------------------------------------------
     def tick(self) -> None:
+        if self.audio.ready:
+            try:
+                self.audio.guard()
+                self._check_monitor()
+            except (ObsError, RecorderError) as exc:
+                self.audio.ready = False
+                self.audio.error = str(exc)
+                self.player.close()
+                self.event(str(exc), "error")
+                if self.active_id and not self.starting:
+                    self.stop(note="오디오 경로 문제로 녹화를 멈췄습니다")
+                    return
+        self._guard_browser()
         if not self.active_id:
             return
         if self.stop_on_end:
@@ -418,8 +603,11 @@ class Recorder:
                         self.stop_on_end = False
                         self.event(f"자동 정지 실패: {e}", "error")
                     return
-        self.status()  # OBS에서 직접 멈춘 경우 감지
-        self._guard_browser()
+        if time.monotonic() - self._active_since > 5:
+            with self._lock:
+                st = self.obs.status()
+                if not self.starting and st.connected and not st.recording:
+                    self._finish(output_path=None, duration=None, note="OBS에서 녹화가 중지됨")
 
     def run_loop(self, stop_event: threading.Event, interval: float = 1.0) -> None:
         while not stop_event.wait(interval):

@@ -21,6 +21,8 @@ class Session:
     duration: float | None = None
     start_at: float | None = None  # 영상 시작 위치(초)
 
+    source: dict | None = None
+
     @classmethod
     def from_dict(cls, d: dict) -> "Session":
         names = {f.name for f in fields(cls)}
@@ -38,14 +40,14 @@ class SessionStore:
             raise KeyError(sid)
         return self.dir / f"{sid}.json"
 
-    def create(self, title: str = "", url: str = "", start_at: float | None = None) -> Session:
+    def create(self, title: str = "", url: str = "", start_at: float | None = None, source=None) -> Session:
         now = datetime.now()
         s = Session(
             id=now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4],
             title=title or now.strftime("%Y-%m-%d %H-%M 녹화"),
             url=url,
             started_at=now.isoformat(timespec="seconds"),
-            start_at=start_at,
+            start_at=start_at, source=source,
         )
         self.save(s)
         return s
@@ -62,7 +64,7 @@ class SessionStore:
             raise KeyError(sid)
         return Session.from_dict(json.loads(p.read_text(encoding="utf-8")))
 
-    def list(self, limit: int = 100) -> list[Session]:
+    def list(self, limit: int | None = 100) -> list[Session]:
         out = []
         for f in sorted(self.dir.glob("*.json"), reverse=True)[:limit]:
             try:

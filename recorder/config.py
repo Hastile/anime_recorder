@@ -53,8 +53,15 @@ class BrowserConfig:
 
 @dataclass
 class RecordingConfig:
+    recordings_dir: str = ""
     # 녹화가 끝나면 파일 이름을 제목으로 바꿈 (예: "진격의 거인 3화.mkv")
     rename_to_title: bool = True
+
+
+@dataclass
+class AudioConfig:
+    render: str = "CABLE Input (VB-Audio Virtual Cable)"
+    capture: str = "CABLE Output (VB-Audio Virtual Cable)"
 
 
 @dataclass
@@ -64,6 +71,7 @@ class Config:
     browser: BrowserConfig = field(default_factory=BrowserConfig)
     recording: RecordingConfig = field(default_factory=RecordingConfig)
     data_dir: Path = Path("data")
+    audio: AudioConfig = field(default_factory=AudioConfig)
 
 
 def _fill(dc, values: dict):
@@ -78,6 +86,7 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
     if path and Path(path).exists():
         with open(path, "rb") as f:
             raw = tomllib.load(f)
+        _fill(cfg.audio, raw.get("audio", {}))
         _fill(cfg.server, raw.get("server", {}))
         _fill(cfg.obs, raw.get("obs", {}))
         _fill(cfg.browser, raw.get("browser", {}))

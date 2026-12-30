@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import threading
 import time
@@ -9,11 +10,12 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .adapters import Action, Spec
 from .core import Recorder, RecorderError, parse_time
 from .obs import ObsError
 from .pairing import HostInfo, Pairing, serve_discovery
@@ -26,6 +28,10 @@ class StartReq(BaseModel):
     title: str = ""
     start_at: str | float | None = None  # "12:34" 또는 초
     stop_on_end: bool = True
+    current: bool = False
+    scene_note: str = ""
+    prefix: str | None = None
+    expected_episode: str = ""
     live: bool = False  # 폰에서 지금 재생 중인 위치 (PC 준비 시간만큼 보정)
 
 
@@ -36,6 +42,17 @@ class SeekReq(BaseModel):
 
 class RenameReq(BaseModel):
     title: str
+
+
+class FileReq(BaseModel):
+    path: str
+    title: str | None = None
+    folder: str | None = None
+
+
+class DeleteReq(BaseModel):
+    path: str
+    ticket: str
 
 
 class PairStartReq(BaseModel):
@@ -83,12 +100,35 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     app = FastAPI(title="Anime Recorder", lifespan=lifespan, docs_url=None, redoc_url=None)
     token = rec.cfg.server.token
 
+    def valid(given):
+        return isinstance(given, str) and bool(given) and (
+            secrets.compare_digest(given.encode(), token.encode()) or pairing.verify(given))
+
     def auth(request: Request):
         header = request.headers.get("authorization", "")
         given = header[7:] if header.lower().startswith("bearer ") else ""
-        if not (secrets.compare_digest(given.encode(), token.encode()) or pairing.verify(given)):
+        if not valid(given):
             raise HTTPException(401, "토큰이 올바르지 않습니다")
 
+    @app.post("/api/audio/setup", dependencies=[Depends(auth)])
+    def mixer():
+        rec.prepare_mixer()
+        return {"ok": True}
+
+    @app.websocket("/api/audio")
+    async def stream(ws: WebSocket):
+        await ws.accept()
+        try:
+            message = await asyncio.wait_for(ws.receive_json(), timeout=5)
+            given = message.get("token") if isinstance(message, dict) else None
+            if not valid(given):
+                await ws.close(code=4401)
+                return
+            await rec.audio.serve(ws, lambda: valid(given))
+        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError):
+            return
+
+    @app.exception_handler(ObsError)
     @app.exception_handler(RecorderError)
     async def _rec_err(_, e):
         return JSONResponse({"detail": str(e)}, status_code=409)
@@ -100,6 +140,10 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     @app.exception_handler(PermissionError)
     async def _perm_err(_, e):
         return JSONResponse({"detail": str(e)}, status_code=403)
+
+    @app.exception_handler(OSError)
+    async def _io_err(_, e):
+        return JSONResponse({"detail": f"파일 또는 장치 작업 실패: {e}"}, status_code=409)
 
     @app.exception_handler(KeyError)
     async def _key_err(_, e):
@@ -136,13 +180,15 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
         pairing.remove(device_id)
         return {"ok": True}
 
+    @app.get("/api/health", dependencies=dep)
     @app.get("/api/status", dependencies=dep)
     def status():
         return rec.status()
 
     @app.post("/api/record/start", dependencies=dep)
     def start(req: StartReq):
-        s = rec.start(req.url.strip(), req.title.strip(), parse_time(req.start_at), req.stop_on_end, req.live)
+        s = rec.start(req.url.strip(), req.title.strip(), parse_time(req.start_at), req.stop_on_end, req.live,
+                      req.current, req.scene_note, req.prefix, req.expected_episode)
         return asdict(s)
 
     @app.post("/api/record/stop", dependencies=dep)
@@ -160,6 +206,29 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
         rec.resume()
         return {"ok": True}
 
+    @app.get("/api/sites", dependencies=dep)
+    def sites():
+        return rec.sites.index()
+
+    @app.put("/api/sites", dependencies=dep)
+    def save_spec(spec: Spec):
+        rec.sites.save(spec)
+        return {"ok": True}
+
+    @app.post("/api/sites", dependencies=dep)
+    def browse(req: Action):
+        return rec.browse(req)
+
+    @app.post("/api/player/play", dependencies=dep)
+    def play():
+        rec.control("play")
+        return {"ok": True}
+
+    @app.post("/api/player/pause", dependencies=dep)
+    def pause_player():
+        rec.control("pause")
+        return {"ok": True}
+
     @app.post("/api/player/seek", dependencies=dep)
     def seek(req: SeekReq):
         return {"time": rec.seek(delta=req.delta, to=parse_time(req.to))}
@@ -174,6 +243,26 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
             return Response(status_code=204)
         return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/files", dependencies=dep)
+    def files():
+        return rec.files.list()
+
+    @app.get("/api/files/duration", dependencies=dep)
+    def duration(path: str):
+        return {"duration": rec.files.duration(path)}
+
+    @app.patch("/api/files", dependencies=dep)
+    def move(req: FileReq):
+        return {"path": rec.files.move(req.path, req.title, req.folder)}
+
+    @app.post("/api/files/confirm-delete", dependencies=dep)
+    def confirm_delete(req: FileReq):
+        return rec.files.delete(req.path)
+
+    @app.delete("/api/files", dependencies=dep)
+    def delete_file(req: DeleteReq):
+        return rec.files.delete(req.path, req.ticket)
+
     @app.get("/api/recordings", dependencies=dep)
     def recordings():
         return [asdict(s) for s in rec.sessions.list()]
@@ -184,9 +273,10 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
 
     @app.delete("/api/recordings/{sid}", dependencies=dep)
     def delete_recording(sid: str):
-        if sid == rec.active_id:
-            raise RecorderError("녹화 중인 항목은 지울 수 없습니다")
-        rec.sessions.delete(sid)  # 녹화 파일 자체는 지우지 않는다
+        with rec._lock:
+            if sid == rec.active_id:
+                raise RecorderError("녹화 중인 항목은 지울 수 없습니다")
+            rec.sessions.delete(sid)  # 녹화 파일 자체는 지우지 않는다
         return {"ok": True}
 
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

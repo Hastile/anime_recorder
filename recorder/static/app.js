@@ -73,163 +73,344 @@ const fmt = (sec) => {
 const gb = (b) => (b / 1024 ** 3).toFixed(b > 100 * 1024 ** 3 ? 0 : 1) + "GB";
 const fileName = (p) => (p || "").split(/[\\/]/).pop();
 
-// ---------- 탭 ----------
-document.querySelectorAll(".tabbar button").forEach((b) =>
-  b.addEventListener("click", () => {
-    tab = b.dataset.tab;
-    document.querySelectorAll(".tabbar button").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.id === "tab-" + tab));
-    if (tab === "list") loadRecordings();
+const post = (path, body = {}) => api(path, {method:"POST", body});
+const click = (id, fn) => $(id).onclick = fn;
+const text = (id, value) => $(id).textContent = value;
+const option = (label, value) => new Option(label, value);
+const setList = (id, items, handler) => {
+  $(id).replaceChildren(...items.map(item => {
+    const button = document.createElement("button");
+    button.textContent = item.title || item.url;
+    button.onclick = () => handler(item);
+    return button;
   }));
+};
+let pairId;
+click("#pair", async () => {
+  try {
+    pairId = (await post("/api/pair/start", {device:"모바일 웹"})).pair_id;
+    $("#pin-box").hidden = false;
+    text("#pair-message","PC에 표시된 PIN을 입력하세요.");
+  } catch(e) {text("#pair-message",e.message);}
+});
+click("#confirm-pin", async () => {
+  try {
+    const result = await post("/api/pair/confirm", {pair_id:pairId, pin:$("#pin").value});
+    $("#token-input").value = result.token;
+    $("#token-dlg").close();
+  } catch(e) {text("#pair-message",e.message);}
+});
 
-// ---------- 녹화 시작 ----------
-if (sharedUrl) {
-  $("#url").value = sharedUrl;
-  $("#shared").classList.remove("hidden");
-  $("#shared-url").textContent = sharedTitle || sharedUrl;
+function go(name) {
+  tab = name;
+  document.querySelectorAll("section").forEach(s => s.hidden = s.id !== name);
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  window.scrollTo(0,0);
+  if (name === "sites") act(loadSites);
+  if (name === "list") act(loadFiles);
+  if (name === "health") preview();
 }
-
-$("#btn-start").addEventListener("click", async () => {
-  const btn = $("#btn-start");
-  const url = $("#url").value.trim();
-  btn.disabled = true;
-  btn.textContent = url ? "PC에서 페이지 여는 중…" : "시작하는 중…";
-  const r = await act(() => api("/api/record/start", {
-    method: "POST",
-    body: { url, title: $("#title").value.trim(), start_at: $("#start-at").value.trim() || null, stop_on_end: $("#stop-on-end").checked },
-  }), "PC에서 녹화를 시작했습니다");
-  btn.disabled = false; btn.textContent = "● PC에서 녹화 시작";
-  if (r) { buzz(80); $("#shared").classList.add("hidden"); }
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.tab));
+click("#mixer",() => {
+  if (confirm("전용 창을 빈 페이지로 바꾸고 무음 신호를 90초 동안 보낼까요?"))
+    act(() => post("/api/audio/setup"), "볼륨 믹서에서 전용 앱을 CABLE Input으로 지정하세요");
 });
+click("#warning", () => go("health"));
 
-// ---------- 녹화 중 ----------
-$("#btn-stop").addEventListener("click", () => {
+let presets = JSON.parse(store.get("names","[]"));
+function loadPresets() {
+  $("#preset").replaceChildren(option("프리셋",""),option("현재 이름 저장","add"),
+    ...presets.map((p,i) => option(p,String(i))),option("선택 삭제","remove"));
+}
+loadPresets();
+$("#preset").onchange = e => {
+  const v = e.target.value, title = $("#title").value.trim();
+  if (v === "add" && title) presets = [title,...presets.filter(p => p !== title)].slice(0,20);
+  else if (v === "remove") presets = presets.filter(p => p !== title);
+  else if (presets[v]) $("#title").value = presets[v];
+  else if (v === "add") toast("저장할 파일명을 먼저 입력하세요");
+  store.set("names",JSON.stringify(presets)); loadPresets();
+};
+if (sharedUrl) {
+  $("#direct").open = true;
+  $("#url").value = sharedUrl;
+  $("#title").value = sharedTitle;
+  $("#address").value = sharedUrl;
+}
+let browsing = false;
+function selectedSource() {
+  return !$("#url").value.trim() && state?.player?.found ? state.source : null;
+}
+function prefixFor(s) { return store.get("prefix:"+s.key, s.prefix); }
+function renderName() {
+  const s = selectedSource(), auto = !!s && $("#automatic").checked;
+  $("#naming").hidden = !s;
+  $("#title").placeholder = auto ? "장면 메모 · 생략 가능" : "파일명 · 기본은 페이지 제목";
+  if (!s) return;
+  const raw = $("#start-at").value.trim();
+  const sec = raw ? raw.split(":").reduce((n,x)=>60*n+Number(x),0) : state.player.time;
+  const timestamp = fmt(sec).replaceAll(":","").padStart(sec>=3600?6:4,"0");
+  const stem = [prefixFor(s),s.label,timestamp].filter(Boolean).join(" ");
+  text("#stem",stem+" ✎");
+  text("#playing",s.label+" · "+s.name);
+}
+$("#automatic").onchange = renderName;
+$("#start-at").oninput = $("#url").oninput = renderName;
+click("#stem", () => {
+  const s = selectedSource();
+  if (!s) return;
+  const v = prompt(s.name+"\n이 작품의 접두어 (예: S2, TYBW)\n빈칸은 생략, *는 기본값 복원",prefixFor(s));
+  if (v===null) return;
+  const key = "prefix:"+s.key;
+  if (v.trim()==="*") localStorage.removeItem(key);
+  else store.set(key,v.trim().slice(0,24));
+  renderName();
+});
+function editNote(source, title) {
+  const stem = source.stem;
+  const note = prompt(source.name+"\n"+stem+" · 장면 메모",title.startsWith(stem)?title.slice(stem.length).trim():"");
+  return note===null ? null : (stem+" "+note.trim()).trim();
+}
+let busy = false;
+click("#start", async () => {
+  if (busy || browsing) return;
+  const url = $("#url").value.trim(), current = !url && !!state?.player?.found;
+  if (!url && !current && !confirm("열린 영상이 없습니다. 현재 OBS 장면을 그대로 녹화할까요?")) return;
+  busy = true;
+  $("#start").disabled = true;
+  const s = selectedSource(), name = $("#title").value.trim();
+  const naming = s && $("#automatic").checked ?
+    {scene_note:name,prefix:prefixFor(s),expected_episode:s.key+":"+s.episode} :
+    {title:name || (s ? state.player.title : "")};
+  const r = await act(() => post("/api/record/start",{url,current,...naming,
+    start_at:$("#start-at").value.trim() || null, stop_on_end:$("#auto").checked}), "녹화 시작");
+  busy = false;
+  if (r && s) $("#title").value = "";
+  if (r) {buzz(); $("#url").value = ""; $("#start-at").value = ""; $("#direct").open = false;}
+  refresh();
+});
+click("#stop",async () => {
   if (!confirm("녹화를 멈추고 저장할까요?")) return;
-  act(() => api("/api/record/stop", { method: "POST" }), "녹화를 저장했습니다");
+  const saved = await act(() => post("/api/record/stop"),"녹화 종료");
+  if (saved?.id) setList("#saved",[{title:saved.title+" · "+(saved.source?"메모 수정":"이름 변경")}],() => renameSession(saved));
 });
-$("#btn-pause").addEventListener("click", () => {
-  const paused = state?.obs?.paused;
-  act(() => api(paused ? "/api/record/resume" : "/api/record/pause", { method: "POST" }));
-});
-const seek = (delta) => act(() => api("/api/player/seek", { method: "POST", body: { delta } }));
-$("#btn-back").addEventListener("click", () => seek(-10));
-$("#btn-fwd").addEventListener("click", () => seek(10));
-$("#btn-live-rename").addEventListener("click", () => {
-  const sid = state?.session?.id, title = $("#live-title").value.trim();
-  if (!sid || !title) return;
-  act(() => api(`/api/recordings/${sid}`, { method: "PATCH", body: { title } }), "녹화가 끝나면 이 이름으로 저장됩니다");
-});
+function renameSession(s) {
+  const title = s.source ? editNote(s.source,s.title) : prompt("새 이름",s.title);
+  if (title) s.title = title;
+  if (title) return act(() => api("/api/recordings/"+s.id,{method:"PATCH",body:{title}}),"이름 변경 완료");
+}
+click("#rename",() => act(() => api("/api/recordings/"+state.session.id,
+  {method:"PATCH",body:{title:$("#live-title").value}}),"종료 후 적용됩니다"));
+click("#pause",() => act(() => post("/api/record/"+(state.obs.paused?"resume":"pause"))));
+click("#play",() => act(() => post("/api/player/"+(state.player.paused?"play":"pause"))));
+for (const [id,delta] of [["#back",-10],["#forward",10]])
+  click(id,() => act(() => post("/api/player/seek",{delta})));
 
 function renderStatus() {
-  const s = state, obs = s.obs;
-  const conn = $("#conn");
-  conn.textContent = obs.connected ? "OBS 연결됨" : "OBS 꺼짐";
-  conn.className = "pill " + (obs.connected ? "ok" : "bad");
-  $("#disk").textContent = s.disk ? `남은 용량 ${gb(s.disk.free)}` : "";
-
-  const live = obs.recording;
-  $("#idle-panel").classList.toggle("hidden", live || s.starting);
-  $("#live-panel").classList.toggle("hidden", !live);
-  $("#rec-badge").classList.toggle("hidden", !live);
-  $("#rec-badge").classList.toggle("paused", obs.paused);
-  $("#timer").textContent = (obs.paused ? "일시정지 " : "") + fmt(obs.duration_ms / 1000);
-  $("#btn-pause").textContent = obs.paused ? "▶ 다시 재생" : "⏸ 일시정지";
-
-  const p = s.player;
-  const canSeek = s.controllable && p?.found;
-  $("#btn-back").disabled = $("#btn-fwd").disabled = !canSeek;
-  $("#np-title").textContent = s.session?.title || p?.title || "";
-  if (p?.found) {
-    $("#np-time").textContent = fmt(p.time);
-    $("#np-end").textContent = (p.duration ? fmt(p.duration) : "") + (s.stop_on_end ? " · 끝나면 자동 정지" : "");
-    $("#np-fill").style.width = p.duration ? `${Math.min(100, (p.time / p.duration) * 100)}%` : "0";
-  } else {
-    $("#np-time").textContent = s.session?.url ? "영상을 찾지 못해 화면 그대로 녹화 중" : "PC 화면 녹화 중";
-    $("#np-end").textContent = "";
-    $("#np-fill").style.width = "0";
+  const {obs,session,player:p,browser:b,audio:a,disk,isolation} = state;
+  text("#conn",obs.connected ? "OBS 연결" : "OBS 끊김");
+  $("#conn").className = obs.connected?"ok":"bad";
+  text("#disk",disk ? gb(disk.free) : "");
+  $("#idle").hidden = obs.recording;
+  $("#live").hidden = !obs.recording;
+  $("#start").disabled = busy || browsing || state.starting || !obs.connected;
+  $("#stop").disabled = $("#pause").disabled = !session;
+  text("#start",busy || state.starting ? "준비 중…" : "● REC");
+  text("#timer",fmt(obs.duration_ms/1000));
+  text("#mode",obs.recording ? (obs.paused?"녹화 일시정지":"● 녹화 중") : "PC 플레이어");
+  text("#playing",session?.title || p?.title || b.title || "재생할 영상을 선택하세요");
+  if (!session) renderName();
+  text("#position",fmt(p?.time)); text("#duration",fmt(p?.duration));
+  $("#progress").value = p?.duration ? p.time/p.duration : 0;
+  text("#play",p?.found && !p.paused ? "일시정지":"재생");
+  for (const id of ["#back","#forward","#play"]) $(id).disabled = !p?.found;
+  for (const id of ["#prev","#next"]) $(id).disabled = !p?.found || obs.recording;
+  text("#pause",obs.paused?"녹화 재개":"녹화 일시정지");
+  $("#rename").disabled = !session;
+  if (session && $("#live-title").dataset.id !== session.id) {
+    $("#live-title").value = session.title; $("#live-title").dataset.id = session.id;
   }
-  const lt = $("#live-title");
-  if (s.session && document.activeElement !== lt && lt.dataset.sid !== s.session.id) {
-    lt.value = s.session.title; lt.dataset.sid = s.session.id;
-  }
-
-  renderIsolation(s);
-  $("#events").innerHTML = s.events.map((e) => `<li class="${e.level}">${e.time} · ${esc(e.msg)}</li>`).join("");
+  const warnings = isolation.filter(x => x.level==="warn");
+  text("#warning", a.error || (warnings.length ? "상태 점검 · 확인 필요 "+warnings.length+"건 ›" : "상태 점검 ›"));
+  const lines = [
+    "OBS  " + (obs.error || (obs.recording ? (obs.paused ? "일시정지":"녹화 중") : "대기")),
+    "녹화 폴더  " + (obs.record_directory || "미확인"),
+    "남은 공간  " + (disk ? gb(disk.free) : "미확인"),
+    "장면  " + (obs.scene || "미확인"),
+    ...Object.values(obs.bindings || {}).map(x => x.name+" · "+(x.bound?"창 일치":"미확인")+" · "+
+       (x.enabled?"활성":"꺼짐")+(x.monitoring?" · "+x.monitoring:"")+"\n"+(x.window || "")),
+    "브라우저  " + (b.alive?"실행 중":"미감지")+" · RAM "+(b.ram_bytes ? Math.round(b.ram_bytes/1048576)+" MB":"미확인"),
+    ...b.tabs.map(t => (t.current?"▶ ":"")+t.title+"\n"+t.url),
+    b.error,
+    p?.found ? (p.paused?"일시정지":"재생")+" · "+fmt(p.time)+" / "+fmt(p.duration)+" · "+
+      (p.muted?"음소거":"볼륨 "+Math.round((p.volume??1)*100)+"%") : "영상 없음",
+    "출력  "+a.render+" · "+(a.route_checked?"무음 경로 시험 통과":"미확인"),
+    "폰 오디오  "+a.listeners+"대 · 예상 지연 "+(a.latency_ms??"—")+" ms · 누락 "+a.drops,
+    a.error
+  ];
+  text("#report",lines.filter(Boolean).join("\n"));
+  $("#checks").innerHTML = isolation.map(i => '<li class="'+(i.level==="warn"?"bad":"ok")+'">'+esc(i.msg)+'</li>').join("");
+  text("#events",state.events.map(e => e.time+" · "+e.msg).join("\n"));
 }
-
-function renderIsolation(s) {
-  const items = s.isolation || [];
-  const box = $("#iso");
-  box.classList.toggle("hidden", !items.length);
-  if (!items.length) return;
-  const warns = items.filter((i) => i.level === "warn").length;
-  box.classList.toggle("has-warn", warns > 0);
-  const sum = $("#iso-sum");
-  sum.textContent = warns ? `확인 필요 ${warns}개` : "모두 정상";
-  sum.className = warns ? "sum-warn" : "sum-ok";
-  const extra = s.browser_window ? [{ level: "ok", msg: `녹화 창: ${s.browser_window}` }] : [];
-  const html = [...extra, ...items].map((i) => `<li class="${i.level}">${esc(i.msg)}</li>`).join("");
-  if ($("#iso-list").dataset.v !== html) { $("#iso-list").innerHTML = html; $("#iso-list").dataset.v = html; }
-}
-
+let polling = false;
 async function refresh() {
   if (!token) return askToken();
+  if (polling) return;
+  polling = true;
   try {
     state = await api("/api/status"); renderStatus();
-    try { nativeApp?.onStatus(JSON.stringify({ recording: state.obs.recording })); } catch { }
-  } catch (e) { $("#conn").textContent = "PC 연결 안 됨"; $("#conn").className = "pill bad"; }
+    nativeApp?.onStatus(JSON.stringify({recording:state.obs.recording}));
+  } catch(e) {text("#conn","PC 연결 안 됨"); $("#conn").className="bad";}
+  finally {polling=false;}
 }
-
-let lastPreviewUrl = null;
-async function refreshPreview() {
-  if (tab !== "rec" || document.hidden || !token || !state?.obs?.connected) return;
+let lastImage;
+async function preview() {
+  if (tab!=="health" || !$("#preview-box").open || document.hidden || !token) return;
   try {
-    const blob = await api("/api/preview?width=" + Math.min(1280, Math.round(innerWidth * devicePixelRatio)));
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    $("#preview").src = url;
-    $("#preview-empty").classList.add("hidden");
-    if (lastPreviewUrl) URL.revokeObjectURL(lastPreviewUrl);
-    lastPreviewUrl = url;
-  } catch { /* 미리보기는 실패해도 무시 */ }
+    const blob = await api("/api/preview?width=640");
+    if (blob) {
+      if (lastImage) URL.revokeObjectURL(lastImage);
+      $("#preview").src = lastImage = URL.createObjectURL(blob);
+    }
+  } catch(e) {toast(e.message,true);}
 }
+$("#preview-box").ontoggle = preview;
 
-// ---------- 녹화본 ----------
-async function loadRecordings() {
-  let list;
-  try { list = await api("/api/recordings"); } catch (e) { return toast(e.message, true); }
-  const ul = $("#recordings");
-  if (!list.length) { ul.innerHTML = '<p class="muted">아직 녹화본이 없습니다.</p>'; return; }
-  ul.innerHTML = list.map((s) => {
-    const live = !s.ended_at;
-    return `<li class="card" data-sid="${esc(s.id)}" data-title="${esc(s.title)}">
-      <div class="head"><b>${esc(s.title)}</b>${live ? '<span class="pill bad">녹화 중</span>' : ""}</div>
-      <div class="meta">${esc(s.started_at.replace("T", " "))}${s.duration ? " · " + fmt(s.duration) : ""}</div>
-      ${s.output_path ? `<div class="meta file">${esc(fileName(s.output_path))}</div>`
-        : live ? "" : '<div class="meta state-error">녹화 파일 경로를 찾지 못했습니다</div>'}
-      <div class="actions">
-        <button class="small" data-act="rename">이름 변경</button>
-        ${!live ? '<button class="small danger" data-act="delete">목록에서 삭제</button>' : ""}
-      </div></li>`;
-  }).join("");
+let sites = [];
+async function loadSites() {
+  const data = await api("/api/sites");
+  sites = data.sites;
+  $("#site-list").replaceChildren(option("저장한 사이트",""),...sites.map((s,i) => option(new URL(s.home).host,String(i))));
+  setList("#recent",data.recent,item => siteAction("watch",item.url));
 }
-$("#recordings").addEventListener("click", async (e) => {
-  const b = e.target.closest(".actions button"); if (!b) return;
-  const card = b.closest(".card"), sid = card.dataset.sid;
-  if (b.dataset.act === "rename") {
-    const title = prompt("새 이름 (PC의 파일 이름도 바뀝니다)", card.dataset.title);
-    if (!title || title === card.dataset.title) return;
-    await act(() => api(`/api/recordings/${sid}`, { method: "PATCH", body: { title } }), "이름을 바꿨습니다");
+$("#site-list").onchange = e => {
+  const s = sites[e.target.value]; if (!s) return;
+  $("#address").value = s.home;
+  $("#spec").value = JSON.stringify(s,null,2);
+  text("#suggestions","저장된 규칙");
+  $("#editor").hidden = false;
+};
+async function siteAction(action,url="",value="") {
+  if (browsing) return;
+  browsing = true;
+  $("#sites").setAttribute("aria-busy","true");
+  $("#start").disabled = true;
+  text("#site-status","PC에서 처리 중…");
+  try {
+    const r = await post("/api/sites",{action,url,value});
+    text("#site-status",r.title || "완료");
+    if (action === "discover") {
+      $("#editor").hidden = false;
+      text("#suggestions",["제목 후보 · "+r.titles.join(", "),"에피소드 · "+(r.patterns.join(", ")||"미확인"),
+        "영상 "+r.videos+"개 · 검색창 "+(r.spec.search || "미확인"),"다른 페이지 규칙도 확인하고 저장하세요."].join("\n"));
+      $("#spec").value = JSON.stringify(r.spec,null,2);
+    }
+    if (r.results || r.episodes) {
+      $("#range").hidden = !r.base || !(r.count > r.episodes.length);
+      if (!$("#range").hidden) {
+        const jump = $("#jump");
+        jump.placeholder = "1~"+r.count+"화"; jump.max = r.count; jump.value="";
+        for (const [id,mode] of [["#show-range","episodes"],["#jump-play","watch"]])
+          click(id,()=>jump.value && jump.reportValidity() ? siteAction(mode,r.base+jump.value) : toast("회차 번호를 확인하세요"));
+      }
+      window.scrollTo(0,0);
+    }
+    if (r.results) setList("#results",r.results,item => siteAction("episodes",item.url));
+    if (r.episodes) setList("#results",r.episodes,item => siteAction("watch",item.url));
+    if (r.qualities) {
+      $("#quality").disabled = !r.qualities.length;
+      $("#quality").replaceChildren(...(r.qualities.length ? r.qualities.map(q => new Option(q.title,q.value,false,q.selected)) : [option("화질","")]));
+    }
+    if (["watch","next","previous"].includes(action)) {
+      $("#url").value = ""; $("#start-at").value = ""; $("#automatic").checked=true; go("rec");
+    }
+    await refresh();
+  } catch(e) {text("#site-status",e.message); toast(e.message,true);}
+  finally {
+    browsing = false;
+    $("#sites").removeAttribute("aria-busy");
+    if (state) renderStatus();
   }
-  if (b.dataset.act === "delete" && confirm("목록에서만 지웁니다 (PC의 녹화 파일은 그대로 남습니다).")) {
-    await act(() => api(`/api/recordings/${sid}`, { method: "DELETE" }));
-  }
-  loadRecordings();
+}
+click("#rea",()=>{
+  $("#address").value="https://reanime.cz";
+  $("#site-list").value=""; $("#editor").hidden=true; $("#query").focus();
+  text("#site-status","Reanime · 영문 또는 자주 쓰는 한글 작품명으로 검색");
 });
+$("#query").onkeydown=e=>{if(e.key==="Enter" && !e.isComposing) $("#search").click();};
+for (const name of ["discover","search","episodes","watch"])
+  click("#"+name,() => siteAction(name,$("#address").value.trim(),$("#query").value.trim()));
+click("#prev",() => siteAction("previous"));
+click("#next",() => siteAction("next"));
+$("#quality").onchange = e => siteAction("quality","",e.target.value);
+click("#save-spec",() => act(async () => {
+  const body = JSON.parse($("#spec").value);
+  await api("/api/sites",{method:"PUT",body});
+  $("#editor").hidden = true; $("#address").value = body.home;
+  await loadSites();
+},"사이트 규칙 저장 완료"));
 
-// ---------- 시작 ----------
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+function button(parent,label,fn,danger=false) {
+  const b = document.createElement("button"); b.textContent=label;
+  if (danger) b.className="danger";
+  b.onclick = () => act(fn); parent.append(b);
+}
+async function loadFiles() {
+  text("#root",state?.recordings_dir || "");
+  const history = await api("/api/recordings");
+  let files = [], error = "";
+  try { files = await api("/api/files"); } catch(e) {error = e.message;}
+  text("#files",error || (files.length?"":"녹화 파일이 없습니다"));
+  for (const file of files) {
+    const path = file.path, name=fileName(path);
+    const card = document.createElement("article");
+    card.innerHTML = "<b>"+esc(path)+"</b><p>"+(file.size/1048576).toFixed(1)+" MB · "+
+      new Date(file.modified*1000).toLocaleString()+" · <time>"+fmt(file.duration)+"</time></p><div class=row></div>";
+    const row = card.querySelector(".row");
+    if (file.duration == null) button(row,"길이",async () => {
+      const {duration} = await api("/api/files/duration?path="+encodeURIComponent(path));
+      card.querySelector("time").textContent = duration==null ? "ffprobe 확인 필요" : fmt(duration);
+    });
+    if (file.source) {
+      const info = document.createElement("p");
+      info.textContent = file.source.name+" · "+file.source.label+" · 원본 "+fmt(file.source.position)+" / "+fmt(file.source.duration);
+      card.insertBefore(info,row);
+      button(row,"메모",async () => {
+        const title = editNote(file.source,name.replace(/\.[^.]+$/,""));
+        if (title) {await api("/api/files",{method:"PATCH",body:{path,title}}); await loadFiles();}
+      });
+    }
+    button(row,"이름",async () => {
+      const title = prompt("새 이름 (확장자 제외)",name.replace(/\.[^.]+$/,""));
+      if (title) {await api("/api/files",{method:"PATCH",body:{path,title}}); await loadFiles();}
+    });
+    button(row,"이동",async () => {
+      const folder = prompt("하위 폴더 (빈칸은 최상위)",path.split("/").slice(0,-1).join("/"));
+      if (folder!==null) {await api("/api/files",{method:"PATCH",body:{path,folder}}); await loadFiles();}
+    });
+    button(row,"삭제",async () => {
+      if (!confirm("PC에서 "+path+" 파일을 삭제할까요?")) return;
+      const ticket = await post("/api/files/confirm-delete",{path});
+      if (!confirm("영구 삭제합니다. 복구할 수 없습니다.\n"+ticket.path)) return;
+      await api("/api/files",{method:"DELETE",body:ticket}); await loadFiles();
+    },true);
+    $("#files").append(card);
+  }
+  text("#history","");
+  for (const s of history) {
+    const card = document.createElement("article");
+    card.textContent = s.started_at+" · "+s.title;
+    if (s.ended_at) button(card,"이력에서만 삭제",async () => {
+      if (confirm("파일은 그대로 두고 기록만 지울까요?")) {
+        await api("/api/recordings/"+s.id,{method:"DELETE"}); await loadFiles();
+      }
+    });
+    $("#history").append(card);
+  }
+}
+click("#reload",() => act(loadFiles));
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 refresh();
-setInterval(() => !document.hidden && refresh(), 1000);
-setInterval(refreshPreview, 2500);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); refreshPreview(); } });
+setInterval(() => !document.hidden && refresh(), 1500);
+setInterval(preview, 3000);
+document.addEventListener("visibilitychange",() => {if(!document.hidden) refresh();});

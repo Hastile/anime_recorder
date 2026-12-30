@@ -1,0 +1,30 @@
+--- a/recorder/adapters/reanime.py
++++ b/recorder/adapters/reanime.py
+@@ -83,8 +83,25 @@
+             prefix, width = tag, digits
+             break
+     whole, dot, fraction = number.partition(".")
+-    label = "E" + whole.zfill(width) + dot + fraction
+-    return dict(key=key, name=name, season=season, episode=number, prefix=prefix, label=label)
++    label_number = int(whole)
++    part = None
++    if prefix == "TYBW":
++        # Reanime은 파트마다 1화부터 다시 세지만 기존 파일은 통산 회차(TYBW E45)를 쓴다.
++        # 파트 회차 수: 1부 13, 2부(The Separation) 13, 3부(The Conflict) 14, 4부(The Calamity) 10.
++        for marker, part_no, offset, count in [
++            (r"The Calamity|Part\s*4|4th\s+(?:Part|Cour)", 4, 40, 10),
++            (r"The Conflict|Part\s*3|3rd\s+(?:Part|Cour)", 3, 26, 14),
++            (r"The Separation|Part\s*2|2nd\s+(?:Part|Cour)", 2, 13, 13),
++            (r"The Blood Warfare|Part\s*1|1st\s+(?:Part|Cour)", 1, 0, 13),
++        ]:
++            if re.search(marker, name, re.I):
++                part = part_no
++                # 이미 통산 회차로 보이는 번호는 이중 보정하지 않는다.
++                if label_number <= count:
++                    label_number += offset
++                break
++    label = "E" + str(label_number).zfill(width) + dot + fraction
++    return dict(key=key, name=name, season=season, episode=number, prefix=prefix, label=label, part=part)
+ 
+ 
+ def stamp(seconds):

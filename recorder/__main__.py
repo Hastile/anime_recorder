@@ -31,13 +31,17 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = load_config(args.config)
-    obs = FakeObs() if args.demo else ObsController(
-        cfg.obs.host, cfg.obs.port, cfg.obs.password, cfg.obs.timeout)
     player = None
     if args.demo:
         from .demo import FakePlayer
 
         player = FakePlayer()
+        demo_dir = cfg.data_dir / "demo-recordings"
+        demo_dir.mkdir(exist_ok=True)
+        cfg.recording.recordings_dir = str(demo_dir)
+        obs = FakeObs(demo_dir)
+    else:
+        obs = ObsController(cfg.obs.host, cfg.obs.port, cfg.obs.password, cfg.obs.timeout)
     app = create_app(Recorder(cfg, obs, player=player))
 
     print("\n" + "=" * 56)

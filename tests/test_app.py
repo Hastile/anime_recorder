@@ -216,3 +216,27 @@ def test_live_start_compensates_for_setup_time(env, monkeypatch):
     player.open = slow_open
     client.post("/api/record/start", json={"url": "https://ex.com", "start_at": 300, "live": True})
     assert player.time == 306 and player.calls[-1] == ("play", None)
+
+
+def test_reanime_position_and_session(env):
+    rec, obs, player, client, tmp = env
+    raw = tmp / "raw.mkv"
+    raw.write_bytes(b"x")
+    obs.output_path = str(raw)
+    player.title = "Example Season 2 - Episode 4 | Re:ANIME"
+    player.open("https://reanime.cz/watch/show?ep=4&lang=sub")
+    player.time = 571.83
+    body = {"current":True, "scene_note":"메모", "expected_episode":"show:5"}
+    assert client.post("/api/record/start", json=body).is_error
+    assert not obs.recording
+    body["expected_episode"] = "show:4"
+    s = client.post("/api/record/start", json=body).json()
+    assert s["title"] == "S2 E04 0931 메모"
+    obs.clock.t += 5
+    client.post("/api/record/stop")
+    final = wait_rename(rec, s["id"])
+    assert Path(final).name == "S2 E04 0931 메모.mkv"
+    rec.files.move(Path(final).name, title="직접 수정", folder="test")
+    f = client.get("/api/files").json()[0]
+    assert f["source"]["stem"] == "S2 E04 0931"
+    assert f["source"]["position"] == 571.83 and f["duration"] == 5

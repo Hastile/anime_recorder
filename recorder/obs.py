@@ -91,12 +91,12 @@ class ObsController:
         except ObsError:
             return None
 
-    def _scene_name(self) -> str:
+    def scene_name(self) -> str:
         scene = self._call("get_current_program_scene")
         return getattr(scene, "scene_name", None) or scene.current_program_scene_name
 
     def scene_items(self) -> list[dict]:
-        return list(self._call("get_scene_item_list", self._scene_name()).scene_items)
+        return list(self._call("get_scene_item_list", self.scene_name()).scene_items)
 
     def inputs(self) -> list[dict]:
         return list(self._call("get_input_list").inputs)
@@ -104,12 +104,18 @@ class ObsController:
     def is_muted(self, name: str) -> bool:
         return bool(self._call("get_input_mute", name).input_muted)
 
+    def window(self, name: str):
+        return self._call("get_input_settings", name).input_settings.get("window")
+
+    def monitor(self, name: str):
+        return self._call("get_input_audio_monitor_type", name).monitor_type
+
     def set_window(self, input_name: str, window: str) -> None:
         """윈도우 캡처 / 응용 프로그램 오디오 캡처 소스가 잡을 창을 지정."""
         self._call("set_input_settings", input_name, {"window": window}, True)
 
     def screenshot(self, width: int = 640) -> bytes | None:
-        name = self._scene_name()
+        name = self.scene_name()
         height = max(8, width * 9 // 16)
         r = self._call("get_source_screenshot", name, "jpg", width, height, 70)
         data = r.image_data
@@ -181,6 +187,15 @@ class FakeObs:
 
     def is_muted(self, name: str) -> bool:
         return self.muted.get(name, False)
+
+    def scene_name(self):
+        return "테스트"
+
+    def window(self, name):
+        return self.windows.get(name)
+
+    def monitor(self, name):
+        return "OBS_MONITORING_TYPE_NONE"
 
     def set_window(self, input_name: str, window: str) -> None:
         self.windows[input_name] = window

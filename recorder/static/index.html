@@ -2,10 +2,9 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111317">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101318">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Anime Recorder</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -13,91 +12,87 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="topbar">
-  <span class="brand">Anime Recorder</span>
-  <span id="conn" class="pill">연결 중…</span>
-  <span id="disk" class="pill muted"></span>
-</header>
-
+<header><strong><i></i> Anime Recorder</strong><span id="conn">연결 중…</span><span id="disk"></span></header>
 <main>
-  <!-- 녹화 -->
-  <section id="tab-rec" class="tab active">
-    <div class="preview">
-      <img id="preview" alt="">
-      <div id="preview-empty" class="preview-empty">PC 화면 미리보기</div>
-      <div id="rec-badge" class="rec-badge hidden"><span class="dot"></span><span id="timer">00:00</span></div>
+<section id="rec">
+  <article class="track">
+    <div class="between"><small id="mode">전용 브라우저</small><b id="timer">00:00</b></div>
+    <h2 id="playing">재생할 영상을 선택하세요</h2>
+    <progress id="progress" max="1" value="0"></progress>
+    <div class="between"><time id="position">--:--</time><time id="duration">--:--</time></div>
+    <div class="row"><button id="back">−10초</button><button id="play" class="mint">재생</button><button id="forward">+10초</button></div>
+    <div class="row"><button id="prev">이전화</button><select id="quality" aria-label="화질" disabled><option>화질</option></select><button id="next">다음화</button></div>
+  </article>
+  <div class="row"><button id="sound">소리 켜기</button><small id="audio-state" role="status">폰 오디오 꺼짐</small></div>
+  <div id="idle">
+    <div class="between" id="naming" hidden>
+      <label><input id="automatic" type="checkbox" checked> 자동 이름</label>
+      <button id="stem" aria-label="작품 접두어 변경"></button>
     </div>
-
-    <div id="idle-panel">
-      <div id="shared" class="shared hidden">
-        <span class="muted">공유받은 페이지</span>
-        <b id="shared-url"></b>
-      </div>
-      <label class="field">
-        <span>주소 (폰 브라우저에서 <b>공유 → Anime Recorder</b> 하면 자동으로 채워져요)</span>
-        <input id="url" type="url" inputmode="url" placeholder="https://… (비우면 PC 화면 그대로 녹화)" autocomplete="off">
-      </label>
-      <div class="row">
-        <label class="field">
-          <span>시작 위치 (예: 12:34)</span>
-          <input id="start-at" placeholder="처음부터">
-        </label>
-        <label class="field grow2">
-          <span>파일 이름</span>
-          <input id="title" placeholder="비우면 페이지 제목">
-        </label>
-      </div>
-      <label class="check"><input id="stop-on-end" type="checkbox" checked> 영상이 끝나면 자동으로 정지</label>
-      <button id="btn-start" class="big rec">● PC에서 녹화 시작</button>
-    </div>
-
-    <div id="live-panel" class="hidden">
-      <div class="nowplaying">
-        <div id="np-title" class="np-title"></div>
-        <div class="np-bar"><div id="np-fill"></div></div>
-        <div class="np-time"><span id="np-time">--:--</span><span id="np-end" class="muted"></span></div>
-      </div>
-      <div class="row">
-        <button id="btn-back" class="mid">« 10초</button>
-        <button id="btn-pause" class="mid">⏸ 일시정지</button>
-        <button id="btn-fwd" class="mid">10초 »</button>
-      </div>
-      <button id="btn-stop" class="big danger-bg">■ 정지하고 저장</button>
-      <div class="row rename">
-        <input id="live-title" placeholder="파일 이름">
-        <button id="btn-live-rename" class="mid narrow">이름 저장</button>
-      </div>
-    </div>
-
-    <details id="iso" class="card iso hidden">
-      <summary><b>녹화 격리 점검</b> <span id="iso-sum" class="muted"></span></summary>
-      <p class="muted small-text">PC로 다른 작업을 해도 녹화본에 섞이지 않는지 확인합니다.</p>
-      <ul id="iso-list"></ul>
+    <div class="row"><input id="title" placeholder="파일명 · 기본은 페이지 제목" aria-label="파일명"><select id="preset" aria-label="파일명 프리셋"></select></div>
+    <button id="start" class="record">● REC</button>
+    <details id="direct"><summary>공유 주소 · 시작 위치 · 자동 정지</summary>
+      <input type="url" id="url" placeholder="https://… (비우면 현재 영상 또는 OBS 씬)" aria-label="공유 주소">
+      <div class="row"><input id="start-at" placeholder="시작 12:34" aria-label="시작 위치"><label><input id="auto" type="checkbox" checked> 끝나면 정지</label></div>
     </details>
-
-    <ul id="events" class="events"></ul>
-  </section>
-
-  <!-- 녹화본 -->
-  <section id="tab-list" class="tab">
-    <ul id="recordings" class="cards"></ul>
-  </section>
+  </div>
+  <div id="live" hidden>
+    <div class="row"><button id="pause">녹화 일시정지</button><button id="stop" class="record">■ STOP</button></div>
+    <div class="row"><input id="live-title" aria-label="예약 파일명"><button id="rename">이름 예약</button></div>
+  </div>
+  <button id="warning" class="link"></button>
+  <div id="saved"></div>
+</section>
+<section id="sites" hidden>
+  <div class="between"><h2>사이트 탐색</h2><button id="rea" class="mint">Reanime</button></div>
+  <div class="row"><input id="query" type="search" placeholder="작품명 · 예: 프리렌"><button id="search">검색</button></div>
+  <details><summary>사이트 주소 · 다른 사이트 · 구조 분석</summary>
+  <select id="site-list" aria-label="저장한 사이트"><option value="">저장한 사이트</option></select>
+  <input type="url" id="address" value="https://reanime.cz" placeholder="https://…" aria-label="사이트 주소">
+  <div class="row"><button id="watch" class="mint">PC에서 재생</button><button id="discover">구조 분석</button></div>
+  <div id="editor" hidden>
+    <p id="suggestions"></p><textarea id="spec" rows="12" spellcheck="false" aria-label="사이트 JSON"></textarea>
+    <button id="save-spec">규칙 저장</button>
+  </div>
+  <button id="episodes">이 주소의 에피소드 목록</button>
+  </details>
+  <p id="site-status" role="status"></p>
+  <div class="row" id="range" hidden><input id="jump" type="number" min="1" aria-label="회차 번호"><button id="show-range">목록</button><button id="jump-play">재생</button></div>
+  <div id="results"></div>
+  <h3>최근 본 영상</h3><div id="recent"></div>
+</section>
+<section id="list" hidden>
+  <div class="between"><h2>녹화본 관리</h2><button id="reload">새로고침</button></div>
+  <p id="root"></p><div id="files"></div>
+  <details><summary>녹화 이력 · 목록에서만 삭제</summary><div id="history"></div></details>
+</section>
+<section id="health" hidden>
+  <h2>상태 점검</h2>
+  <article id="report"></article><ul id="checks"></ul>
+  <details><summary>PC 무음 설정 순서</summary>
+    <button id="mixer">볼륨 믹서 설정용 무음 신호 · 90초</button>
+    <ol><li>VB-CABLE을 설치하고 재부팅합니다. Windows 기본 출력은 그대로 둡니다.</li>
+    <li>평소와 다른 브라우저를 녹화 전용으로 지정합니다. 볼륨 믹서에서 그 앱의 출력만 CABLE Input으로 바꿉니다.</li>
+    <li>CABLE Output 속성에서 ‘이 장치로 듣기’를 끄고 다른 앱과 공유하지 마세요.</li>
+    <li>OBS의 두 소스를 켜고 녹화 창 소리는 모니터링 끄기, 데스크톱과 마이크는 음소거로 둡니다.</li>
+    <li>테스트 녹화 후 폰과 파일에서만 소리가 나는지 확인합니다.</li></ol>
+  </details>
+  <details id="preview-box"><summary>OBS 미리보기</summary><img id="preview" alt="OBS 미리보기"></details>
+  <h3>최근 작업</h3><div id="events"></div>
+</section>
 </main>
-
-<nav class="tabbar">
-  <button data-tab="rec" class="on">● 녹화</button>
-  <button data-tab="list">녹화본</button>
-</nav>
-
+<nav><button data-tab="rec" class="on">리모컨</button><button data-tab="sites">사이트 탐색</button><button data-tab="list">녹화본 관리</button><button data-tab="health">상태 점검</button></nav>
 <dialog id="token-dlg">
   <form method="dialog">
-    <h3>PC 연결</h3>
-    <p class="muted">PC 서버 창에 나온 <b>접속 토큰</b>을 입력하세요.</p>
-    <input id="token-input" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <button class="big" value="ok">연결</button>
+    <h2>PC 연결</h2>
+    <button type="button" id="pair">PC에 PIN 표시</button>
+    <div id="pin-box" class="row" hidden><input id="pin" inputmode="numeric" placeholder="PIN 4자리"><button type="button" id="confirm-pin">확인</button></div>
+    <p id="pair-message" role="alert"></p>
+    <label>또는 PC의 접속 토큰<input id="token-input" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button class="mint">토큰으로 연결</button>
   </form>
 </dialog>
-<div id="toast" class="toast"></div>
+<div id="toast" role="status"></div>
 <script src="app.js"></script>
-</body>
-</html>
+<script src="audio.js"></script>
+</body></html>

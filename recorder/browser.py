@@ -19,6 +19,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from .isolation import ANTI_THROTTLE_ARGS
+from .audio import SILENCE
 
 log = logging.getLogger(__name__)
 
@@ -28,10 +29,11 @@ class BrowserError(RuntimeError):
 
 
 # 페이지 안에서 가장 큰 <video>를 찾는다
-_FIND_VIDEO = """() => {
-  const vids = [...document.querySelectorAll('video')];
+_FIND_VIDEO = """selector => {
+  const vids = [...document.querySelectorAll(selector)];
   let best = null, bestArea = 0;
   for (const v of vids) {
+    if (v.tagName !== "VIDEO") continue;
     const r = v.getBoundingClientRect();
     const area = Math.max(r.width * r.height, (v.videoWidth || 0) * (v.videoHeight || 0) / 100);
     if (area > bestArea) { best = v; bestArea = area; }
@@ -39,7 +41,7 @@ _FIND_VIDEO = """() => {
   return best;
 }"""
 
-_STATE = """(v) => ({ time: v.currentTime || 0, duration: isFinite(v.duration) ? v.duration : null,
+_STATE = """(v) => ({ time: v.currentTime || 0, currentTime: v.currentTime || 0, volume: v.volume, duration: isFinite(v.duration) ? v.duration : null,
   paused: v.paused, ended: v.ended, muted: v.muted })"""
 
 _FILL_CSS = ("position:fixed!important;inset:0!important;left:0!important;top:0!important;"
@@ -60,6 +62,9 @@ class BrowserController:
     def __init__(self, executable: str | None, profile_dir: Path, *, size: list[int] | None = None,
                  position: list[int] | None = None, extra_args: list[str] | None = None,
                  headless: bool = False):
+        self.video_selector = "video"
+        self.video_timeout = 20
+        self.audio = None
         self.executable = executable
         self.profile_dir = Path(profile_dir)
         self.size = size
@@ -67,6 +72,7 @@ class BrowserController:
         self.extra_args = extra_args or []
         self.headless = headless
         self._q: queue.Queue = queue.Queue()
+        self._start_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._pw = None
         self._ctx = None
@@ -84,9 +90,10 @@ class BrowserController:
                 fut.set_exception(e)
 
     def call(self, fn, timeout: float = 60):
-        if self._thread is None or not self._thread.is_alive():
-            self._thread = threading.Thread(target=self._run, name="browser", daemon=True)
-            self._thread.start()
+        with self._start_lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="browser", daemon=True)
+                self._thread.start()
         fut: Future = Future()
         self._q.put((fn, fut))
         return fut.result(timeout)
@@ -115,9 +122,10 @@ class BrowserController:
             str(self.profile_dir.resolve()),
             executable_path=self.executable or None,
             headless=self.headless,
+            chromium_sandbox=True,
             args=args,
-            # "자동화 소프트웨어에 의해 제어되고 있습니다" 안내줄이 녹화에 찍히지 않게
-            ignore_default_args=["--enable-automation"],
+            # 프로필의 광고 차단 확장과 브라우저 팝업 차단을 녹화 창에서도 유지한다.
+            ignore_default_args=["--enable-automation", "--disable-extensions", "--disable-popup-blocking"],
             no_viewport=True,
         )
         self._ctx.set_default_timeout(15000)
@@ -137,23 +145,57 @@ class BrowserController:
                     pass
         return page
 
-    def open(self, url: str) -> None:
+    def prepare_mixer(self):
         def go():
-            if self._alive():
-                self._page.goto(url, wait_until="domcontentloaded")
-            else:
+            self._close_ctx()
+            self._launch("about:blank")
+            self._page.goto("about:blank")
+            self._page.evaluate("document.title = 'Anime Recorder · Windows 볼륨 믹서 설정'")
+            self._page.evaluate(SILENCE)
+        self.call(go)
+
+    @staticmethod
+    def _list_only(route):
+        req = route.request
+        if req.resource_type == "media" or (req.resource_type == "document" and req.frame.parent_frame):
+            route.abort()
+        else:
+            route.fallback()
+
+    def open(self, url: str, *, list_only=False) -> None:
+        def go():
+            if not self._alive():
                 self._close_ctx()
-                self._launch(url)
+                self._launch("about:blank")
+            if getattr(self, "_listing", False):
+                self._page.unroute("**/*", self._list_only)
+            self._listing = list_only
+            if list_only:
+                self._page.route("**/*", self._list_only)
+            if self.audio:
+                self.audio.checking = True
+                self.audio.ready = False
                 try:
-                    self._page.wait_for_load_state("domcontentloaded")
-                except Exception:  # noqa: BLE001
-                    pass
+                    self._page.goto("about:blank")
+                    self.audio.verify(self._page)
+                except Exception:
+                    self._close_ctx()
+                    raise
+                finally:
+                    self.audio.checking = False
+            try:
+                self._page.goto(url, wait_until="domcontentloaded")
+            except Exception:
+                self._close_ctx()
+                raise
         try:
             self.call(go, timeout=60)
         except Exception as e:
             raise BrowserError(f"브라우저를 열 수 없습니다: {e}") from e
 
     def _close_ctx(self) -> None:
+        if self.audio:
+            self.audio.ready = False
         try:
             if self._ctx is not None:
                 self._ctx.close()
@@ -174,32 +216,39 @@ class BrowserController:
         best_area = 0.0
         for frame in self._page.frames:
             try:
-                h = frame.evaluate_handle(_FIND_VIDEO)
+                h = frame.evaluate_handle(_FIND_VIDEO, self.video_selector)
                 el = h.as_element()
                 if el is None:
+                    h.dispose()
                     continue
                 box = el.bounding_box() or {"width": 0, "height": 0}
                 area = box["width"] * box["height"] + 1
                 if area > best_area:
+                    if best:
+                        best[1].dispose()
                     best, best_area = (frame, el), area
-            except Exception:  # noqa: BLE001 - 프레임이 사라지는 등
+                else:
+                    el.dispose()
+            except Exception as exc:
+                if "valid selector" in str(exc) or "SyntaxError" in str(exc):
+                    raise BrowserError(f"영상 선택자 오류: {self.video_selector}") from exc
                 continue
         return best
 
     def wait_for_video(self, timeout: float = 20) -> bool:
-        def wait():
-            import time
+        return self.call(lambda: self.wait_for_video_on_thread(timeout), timeout=timeout + 10)
 
-            end = time.monotonic() + timeout
-            while time.monotonic() < end:
-                if self._alive() and self._find_video():
-                    return True
-                self._page.wait_for_timeout(500)
-            return False
-        try:
-            return bool(self.call(wait, timeout=timeout + 10))
-        except Exception:  # noqa: BLE001
-            return False
+    def wait_for_video_on_thread(self, timeout):
+        import time
+
+        end = time.monotonic() + timeout
+        while self._alive() and time.monotonic() < end:
+            found = self._find_video()
+            if found:
+                found[1].dispose()
+                return True
+            self._page.wait_for_timeout(250)
+        return False
 
     def _with_video(self, js: str, arg=None):
         if not self._alive():
@@ -208,7 +257,17 @@ class BrowserController:
         if not found:
             raise BrowserError("페이지에서 영상을 찾지 못했습니다")
         _, el = found
-        return el.evaluate(js, arg) if arg is not None else el.evaluate(js)
+        try:
+            return el.evaluate(js, arg) if arg is not None else el.evaluate(js)
+        finally:
+            el.dispose()
+
+    def tabs(self):
+        def collect():
+            if not self._ctx:
+                return []
+            return [dict(title=p.title(), url=p.url, current=p == self._page) for p in self._ctx.pages]
+        return self.call(collect, timeout=3)
 
     def state(self) -> dict | None:
         def get():
@@ -218,6 +277,7 @@ class BrowserController:
             if not found:
                 return {"found": False, "title": self._page.title()}
             st = found[1].evaluate(_STATE)
+            found[1].dispose()
             st.update(found=True, title=self._page.title())
             return st
         try:
@@ -226,16 +286,31 @@ class BrowserController:
             return None
 
     def play(self, start_at: float | None = None) -> None:
+        if self.audio and not self.audio.ready:
+            raise BrowserError("전용 오디오 경로가 확인되지 않아 재생을 차단했습니다")
         # 메타데이터가 로드된 뒤에 이동해야 위치가 적용된다
         js = """async (v, t) => {
             if (v.readyState < 1) await new Promise(r => { v.addEventListener('loadedmetadata', r, {once: true}); setTimeout(r, 8000); });
             if (t !== null && t >= 0) v.currentTime = t;
             v.muted = false; if (v.volume === 0) v.volume = 1;
             return v.play().then(() => true, () => false); }"""
-        self.call(lambda: self._with_video(js, start_at if start_at is not None else -1), timeout=20)
+        if not self.call(lambda: self._with_video(js, start_at if start_at is not None else -1), timeout=20):
+            raise BrowserError("사이트에서 재생을 거부했습니다")
 
     def pause(self) -> None:
         self.call(lambda: self._with_video("v => v.pause()"), timeout=10)
+
+    def capture_position(self):
+        """실제 녹화 직전 탐색이 끝난 프레임에서 시각을 확정한다."""
+        js = """async v => {
+            v.pause();
+            for (let i=0; i<160 && (v.seeking || v.readyState<2); i++)
+                await new Promise(r=>setTimeout(r, 75));
+            if (v.mediaKeys || v.seeking || v.readyState<2 || v.ended || !v.paused)
+                throw Error("영상 위치를 확정할 수 없습니다. 재생 상태와 DRM 여부를 확인하세요");
+            return v.currentTime;
+        }"""
+        return self.call(lambda: self._with_video(js), timeout=16)
 
     def toggle(self) -> None:
         self.call(lambda: self._with_video("v => v.paused ? v.play() : v.pause()"), timeout=10)
@@ -254,6 +329,7 @@ class BrowserController:
                 raise BrowserError("페이지에서 영상을 찾지 못했습니다")
             frame, el = found
             el.evaluate(_APPLY_FILL, _FILL_CSS)
+            el.dispose()
             f = frame
             while f.parent_frame is not None:
                 f.frame_element().evaluate(_APPLY_FILL, _FILL_CSS)

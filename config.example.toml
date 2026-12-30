@@ -38,8 +38,17 @@ close_on_stop = true
 extra_args = []
 
 [recording]
+# 비우면 OBS의 현재 녹화 경로를 사용합니다. 지정하면 이 폴더 안의 파일만 관리합니다.
+# OBS 자체 저장 위치는 바뀌지 않으므로 OBS 설정과 일치시켜 주세요.
+recordings_dir = ""
 # 녹화가 끝나면 파일 이름을 제목으로 바꿈 (예: "진격의 거인 3화.mkv")
 rename_to_title = true
 
 [storage]
 data_dir = "data"
+
+[audio]
+# 전용 브라우저의 Windows 볼륨 믹서 출력과 VB-CABLE의 반대편 녹음 장치.
+# 실제 WASAPI 이름과 일치해야 합니다 (공백과 대소문자는 무시). 기본 장치로 대체하지 않습니다.
+render = "CABLE Input (VB-Audio Virtual Cable)"
+capture = "CABLE Output (VB-Audio Virtual Cable)"

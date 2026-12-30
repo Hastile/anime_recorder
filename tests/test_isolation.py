@@ -138,3 +138,21 @@ def test_status_includes_isolation(env):
     rec, obs, win = env
     st = rec.status()
     assert st["isolation"] and isinstance(st["isolation"][0]["msg"], str)
+
+
+
+def test_recorder_preserves_profile_extensions_and_popup_blocking(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from recorder.browser import BrowserController
+
+    ctl = BrowserController("msedge.exe", tmp_path / "browser-profile", extra_args=["--start-fullscreen"])
+    ctl._pw = Mock()
+    monkeypatch.setattr(ctl, "_pick_page", lambda url: None)
+    ctl._launch("about:blank")
+    args, options = ctl._pw.chromium.launch_persistent_context.call_args
+    assert args[0] == str(ctl.profile_dir.resolve())
+    for flag in ("--disable-extensions", "--disable-popup-blocking"):
+        assert flag in options["ignore_default_args"]
+        assert flag not in options["args"]
+    assert options["chromium_sandbox"] and "--start-fullscreen" in options["args"]

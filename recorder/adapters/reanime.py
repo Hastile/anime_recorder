@@ -1,0 +1,182 @@
+"""Reanime의 공개 검색·회차 링크와 플레이어 제목을 사용한다."""
+import re
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from ..library import RecorderError, safe_filename
+
+HOME = "https://reanime.cz"
+EP = r"\d{1,5}(?:\.\d{1,2})?"
+ALIASES = {
+    "장송의 프리렌": "Frieren", "프리렌": "Frieren", "원피스": "One Piece",
+    "블리치": "Bleach", "나의 히어로 아카데미아": "My Hero Academia", "나히아": "My Hero Academia",
+    "주술회전": "Jujutsu Kaisen", "리제로": "Re:Zero", "re제로": "Re:Zero",
+    "포켓몬스터": "Pokemon", "드래곤볼": "Dragon Ball", "무직전생": "Mushoku Tensei",
+    "명탐정 코난": "Detective Conan", "사이버펑크": "Cyberpunk", "프리큐어": "Precure",
+    "진격의 거인": "Attack on Titan", "죠죠": "JoJo", "전생슬": "That Time I Got Reincarnated",
+}
+
+
+def matches(url):
+    u = urlsplit(url or "")
+    return u.scheme == "https" and u.netloc.lower() in ("reanime.cz", "reanime.cz:443")
+
+
+def slug(url):
+    m = re.fullmatch(r"/(?:watch|anime)/([a-zA-Z0-9_-]+)/?", urlsplit(url).path)
+    return m[1] if m and matches(url) else None
+
+
+def episode(url):
+    values = parse_qs(urlsplit(url).query).get("ep", [])
+    return values[0] if len(values) == 1 and re.fullmatch(EP, values[0]) else None
+
+
+def link(key, number):
+    return f"{HOME}/watch/{key}?ep={number}"
+
+
+def destination(req):
+    if not matches(req.url):
+        return req.url
+    if req.action == "search":
+        query = req.value.strip()
+        if not query:
+            raise RecorderError("Reanime 검색어를 입력하세요")
+        return HOME + "/search?" + urlencode({"q": ALIASES.get(query.lower(), query)})
+    if req.action in ("episodes", "watch"):
+        key = slug(req.url)
+        if not key:
+            raise RecorderError("Reanime 작품을 먼저 검색해 선택하세요")
+        if req.action == "episodes" or "/anime/" in req.url:
+            return link(key, episode(req.url) or "1")
+    return req.url
+
+
+def metadata(url, title):
+    key, number = slug(url or ""), episode(url or "")
+    if not key or "/watch/" not in url or not number:
+        return None
+    m = re.fullmatch(r"(.+?)\s+-\s+Episode\s+("+EP+r")\s*\|\s*Re:ANIME", title or "", re.I)
+    if not m or m[2] != number:
+        return None
+    name = m[1]
+    match = re.search(r"\b(?:Season\s+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+Season)\b", name, re.I)
+    season = int(match[1] or match[2]) if match else None
+    # 첫 시즌에 번호가 없는 다기 작품. 연도·Part·방영 분기는 시즌 번호가 아니다.
+    if name.casefold().replace("’", "'") in {
+        "frieren: beyond journey's end", "jujutsu kaisen", "my hero academia", "attack on titan",
+        "re:zero -starting life in another world-", "mushoku tensei: jobless reincarnation",
+        "that time i got reincarnated as a slime",
+    }:
+        season = 1
+    prefix = f"S{season}" if season else ""
+    width = 2
+    for pattern, tag, digits in [
+        (r"One Piece|Detective Conan|Case Closed", "", 4),
+        (r"Bleach: Thousand-Year Blood War.*", "TYBW", 2),
+        (r"Pok.mon Horizons.*|Pok.mon \(2023\)", "PM2023", 3),
+        (r"Dragon Ball (?:Z )?Kai", "KAI", 2),
+        (r"Dragon Ball Super", "DBS", 2),
+        (r"Dragon Ball DAIMA", "DAIMA", 2),
+    ]:
+        if re.fullmatch(pattern, name, re.I):
+            prefix, width = tag, digits
+            break
+    whole, dot, fraction = number.partition(".")
+    label_number = int(whole)
+    part = None
+    if prefix == "TYBW":
+        # Reanime은 파트마다 1화부터 다시 세지만 기존 파일은 통산 회차(TYBW E45)를 쓴다.
+        # 파트 회차 수: 1부 13, 2부(The Separation) 13, 3부(The Conflict) 14, 4부(The Calamity) 10.
+        for marker, part_no, offset, count in [
+            (r"The Calamity|Part\s*4|4th\s+(?:Part|Cour)", 4, 40, 10),
+            (r"The Conflict|Part\s*3|3rd\s+(?:Part|Cour)", 3, 26, 14),
+            (r"The Separation|Part\s*2|2nd\s+(?:Part|Cour)", 2, 13, 13),
+            (r"The Blood Warfare|Part\s*1|1st\s+(?:Part|Cour)", 1, 0, 13),
+        ]:
+            if re.search(marker, name, re.I):
+                part = part_no
+                # 이미 통산 회차로 보이는 번호는 이중 보정하지 않는다.
+                if label_number <= count:
+                    label_number += offset
+                break
+    label = "E" + str(label_number).zfill(width) + dot + fraction
+    return dict(key=key, name=name, season=season, episode=number, prefix=prefix, label=label, part=part)
+
+
+def stamp(seconds):
+    hours, rest = divmod(int(seconds), 3600)
+    return (f"{hours:02}" if hours else "") + f"{rest // 60:02}{rest % 60:02}"
+
+
+def filename(info, seconds, memo="", prefix=None):
+    if prefix is not None:
+        info["prefix"] = prefix.strip()[:24]
+    stem = safe_filename(f"{info['prefix']} {info['label']} {stamp(seconds)}".strip())
+    info.update(stem=stem, position=seconds)
+    return safe_filename(f"{stem} {memo.strip()}".strip())
+
+
+def search(page):
+    cards = page.locator('a[href^="/anime/"]')
+    cards.first.wait_for(state="attached", timeout=8500)
+    rows = cards.evaluate_all("""els => els.map(a => ({
+        url:a.href, title:(a.querySelector('img')?.alt || a.querySelector('h3')?.textContent || '').trim()
+    }))""")
+    results = {}
+    for row in rows:
+        key = slug(row["url"])
+        if key and row["title"]:
+            results.setdefault(key, row)
+    if not results:
+        raise ValueError("작품 링크 또는 제목을 찾지 못했습니다")
+    return {"results": list(results.values()), "title": f"Reanime · 검색 결과 {len(results)}개"}
+
+
+def listing(page):
+    key = slug(page.url)
+    cards = page.locator("a[data-episode][href]")
+    cards.first.wait_for(state="attached", timeout=8000)
+    rows = cards.evaluate_all("""els => els.map(a => ({url:a.href, number:a.dataset.episode,
+        title:a.querySelector('h3')?.textContent.trim() || a.title || a.innerText.trim()}))""")
+    links = {}
+    for row in rows:
+        n = row["number"]
+        if key and slug(row["url"]) == key and n == episode(row["url"]):
+            label = row["title"] or n
+            if not re.match(r"^0*"+re.escape(n)+r"(?:\. |$)", label):
+                label = f"{n}. {label}"
+            links[n] = dict(url=link(key, n), title=label[:180])
+    if not links:
+        raise ValueError("현재 작품과 일치하는 회차 카드가 없습니다")
+    total = page.evaluate("""() => [...document.querySelectorAll('h2')]
+        .find(h => h.textContent.trim()==='Episodes')?.nextElementSibling?.textContent.trim()""")
+    count = int(total) if total and total.isdecimal() else None
+    return dict(episodes=list(links.values()), base=link(key, ""), count=count,
+                title=page.title().split(" - Episode ")[0] + (f" · {count}화" if count else ""))
+
+
+def adjacent(page, forward):
+    listing_data = listing(page)
+    links = listing_data["episodes"]
+    number = episode(page.url)
+    idx = next((i for i, a in enumerate(links) if episode(a["url"]) == number), None)
+    if idx is None:
+        raise ValueError("현재 회차가 목록에 없습니다")
+    target = idx + (1 if forward else -1)
+    if 0 <= target < len(links):
+        return links[target]["url"]
+    # 100화 단위로 나뉜 작품만 화면 밖의 인접 회차로 이동한다.
+    if number.isdigit() and len(links) < (listing_data["count"] or 0):
+        n = int(number) + (1 if forward else -1)
+        if 1 <= n <= listing_data["count"]:
+            return link(slug(page.url), n)
+    raise ValueError("첫 회 또는 마지막 회입니다")
+
+
+def verify(page, requested):
+    info = metadata(page.url, page.title())
+    if not info or (requested and (slug(requested) != info["key"] or
+                                   episode(requested) not in (None, info["episode"]))):
+        raise RecorderError("Reanime 회차 확인 실패 · 주소와 페이지 제목이 선택한 회차와 다릅니다")
+    return info
