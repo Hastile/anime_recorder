@@ -74,3 +74,5 @@ img {max-width:100%}
 #files .row button {flex:1 0 58px}
 #sites[aria-busy=true] button {pointer-events:none; opacity:.55}
 #site-status {color:var(--mint)}
+.display-name {display:block; font-size:16px}
+.original-title {display:block; font-size:12px; margin-top:2px}

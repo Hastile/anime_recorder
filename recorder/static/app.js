@@ -80,7 +80,13 @@ const option = (label, value) => new Option(label, value);
 const setList = (id, items, handler) => {
   $(id).replaceChildren(...items.map(item => {
     const button = document.createElement("button");
-    button.textContent = item.title || item.url;
+    if (item.display) {
+      const name = document.createElement("span"); name.className = "display-name";
+      name.textContent = item.display;
+      const sub = document.createElement("small"); sub.className = "original-title";
+      sub.textContent = item.title;
+      button.append(name, sub);
+    } else button.textContent = item.title || item.url;
     button.onclick = () => handler(item);
     return button;
   }));

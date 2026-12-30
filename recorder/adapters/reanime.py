@@ -43,6 +43,67 @@ def translate_query(query):
     return text
 
 
+# 영문 제목 -> 한글 표시명. 검색 별칭(ALIASES)의 역방향이 기본이고,
+# Reanime이 실제로 쓰는 긴 영문 제목은 여기에 따로 적는다.
+DISPLAY_NAMES = {
+    "frieren: beyond journey's end": "장송의 프리렌",
+    "re:zero -starting life in another world-": "리제로",
+    "mushoku tensei: jobless reincarnation": "무직전생",
+    "that time i got reincarnated as a slime": "전생했더니 슬라임이었던 건에 대하여",
+    "demon slayer: kimetsu no yaiba": "귀멸의 칼날",
+    "jojo's bizarre adventure": "죠죠의 기묘한 모험",
+    "pokemon horizons: the series": "포켓몬스터",
+    "pokemon horizons": "포켓몬스터",
+    "haikyu!!": "하이큐",
+    "fullmetal alchemist: brotherhood": "강철의 연금술사",
+    "neon genesis evangelion": "에반게리온",
+    "puella magi madoka magica": "마도카 마기카",
+    "cyberpunk: edgerunners": "사이버펑크: 엣지러너",
+    "bleach: thousand-year blood war": "블리치 천년혈전 편",
+}
+for _ko, _en in ALIASES.items():
+    # 같은 영문 제목에 별칭이 여럿이면 가장 긴 한글명을 표시명으로 쓴다.
+    _key = _en.lower()
+    if len(_ko) > len(DISPLAY_NAMES.get(_key, "")):
+        DISPLAY_NAMES[_key] = _ko
+
+# 천년혈전 파트 부제 공식 한국어 표기: 2쿨 결별담, 3쿨 상극담, 4쿨 화진담.
+# 1쿨은 부제가 없어 "블리치 천년혈전 편 (1부)"로만 구분한다.
+TYBW_PARTS = [
+    (r"the calamity|part\s*4|4th\s+(?:part|cour)", "블리치 천년혈전 편: 화진담 (4부)"),
+    (r"the conflict|part\s*3|3rd\s+(?:part|cour)", "블리치 천년혈전 편: 상극담 (3부)"),
+    (r"the separation|part\s*2|2nd\s+(?:part|cour)", "블리치 천년혈전 편: 결별담 (2부)"),
+    (r"the blood warfare|part\s*1|1st\s+(?:part|cour)", "블리치 천년혈전 편 (1부)"),
+]
+
+
+def display_title(title):
+    """영문 제목의 한글 표시명을 돌려준다. 모르면 None.
+
+    시즌 표기(Season 2, 2nd Season)는 "2기"로 붙이고, 천년혈전은
+    파트 부제까지 한글로 바꾼다. 파일명 로직과는 무관한 표시 전용이다.
+    """
+    text = re.sub(r"\s+", " ", (title or "").strip())
+    if not text:
+        return None
+    low = text.lower().replace("’", "'").replace("é", "e")
+    if "thousand-year blood war" in low:
+        for marker, label in TYBW_PARTS:
+            if re.search(marker, low):
+                return label
+        return DISPLAY_NAMES["bleach: thousand-year blood war"]
+    season = None
+    m = re.search(r"\b(?:season\s+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+season)\b", low)
+    if m:
+        season = int(m[1] or m[2])
+        low = re.sub(r"\s+", " ", (low[:m.start()] + low[m.end():]).strip(" -:"))
+    for english in sorted(DISPLAY_NAMES, key=len, reverse=True):
+        if low == english or low.startswith(english + " ") or low.startswith(english + ":"):
+            name = DISPLAY_NAMES[english]
+            return name + (f" {season}기" if season and season > 1 else "")
+    return None
+
+
 def matches(url):
     u = urlsplit(url or "")
     return u.scheme == "https" and u.netloc.lower() in ("reanime.cz", "reanime.cz:443")
@@ -185,6 +246,9 @@ def search(page, query=""):
     for row in rows:
         key = slug(row["url"])
         if key and row["title"]:
+            display = display_title(row["title"])
+            if display:
+                row = {**row, "display": display}
             results.setdefault(key, row)
     if not results:
         raise ValueError("작품 링크 또는 제목을 찾지 못했습니다")
@@ -213,8 +277,9 @@ def listing(page):
     total = page.evaluate("""() => [...document.querySelectorAll('h2')]
         .find(h => h.textContent.trim()==='Episodes')?.nextElementSibling?.textContent.trim()""")
     count = int(total) if total and total.isdecimal() else None
+    heading = page.title().split(" - Episode ")[0]
     return dict(episodes=list(links.values()), base=link(key, ""), count=count,
-                title=page.title().split(" - Episode ")[0] + (f" · {count}화" if count else ""))
+                title=(display_title(heading) or heading) + (f" · {count}화" if count else ""))
 
 
 def adjacent(page, forward):

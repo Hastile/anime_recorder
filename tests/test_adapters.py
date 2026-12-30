@@ -139,3 +139,19 @@ def test_reanime_query_translation(query, expected):
 def test_reanime_short_query(translated, expected):
     from recorder.adapters import reanime as r
     assert r.short_query(translated) == expected
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("Bleach: Thousand-Year Blood War", "블리치 천년혈전 편"),
+    ("Bleach: Thousand-Year Blood War - The Blood Warfare", "블리치 천년혈전 편 (1부)"),
+    ("Bleach: Thousand-Year Blood War - The Separation", "블리치 천년혈전 편: 결별담 (2부)"),
+    ("Bleach: Thousand-Year Blood War Part 3", "블리치 천년혈전 편: 상극담 (3부)"),
+    ("Bleach: Thousand-Year Blood War - The Calamity", "블리치 천년혈전 편: 화진담 (4부)"),
+    ("Bleach", "블리치"), ("Frieren: Beyond Journey’s End Season 2", "장송의 프리렌 2기"),
+    ("Jujutsu Kaisen 3rd Season", "주술회전 3기"), ("One Piece", "원피스"),
+    ("Pokémon Horizons: The Series", "포켓몬스터"), ("Example Season 2", None),
+    ("Unknown Show", None), ("", None),
+])
+def test_reanime_display_title(title, expected):
+    from recorder.adapters import reanime as r
+    assert r.display_title(title) == expected
