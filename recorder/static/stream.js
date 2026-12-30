@@ -51,7 +51,7 @@
         }
         return;
       }
-      if (Date.now() - started > 6000) {
+      if (Date.now() - started > 10000) {
         clearInterval(frameTimer);
         const serverError = state?.stream?.error;
         attempts++;
@@ -78,18 +78,45 @@
       if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
       playVideo(peer);
     };
+    let disconnectTimer = null;
     peer.onconnectionstatechange = () => {
       if (pc !== peer) return;
-      if (["failed", "disconnected"].includes(peer.connectionState) && wanted) {
+      if (peer.connectionState === "connected") {
+        clearTimeout(disconnectTimer);
+        attempts = 0;
+        return;
+      }
+      // disconnected는 일시적일 수 있다. 바로 끊으면 10초 간격 재연결
+      // 루프가 되므로 8초 유예 후에도 그대로일 때만 다시 붙는다.
+      // 영상 자리는 유지한다(srcObject를 비우지 않음).
+      const reconnect = () => {
+        if (pc !== peer || !wanted) return;
         attempts++;
         message("끊김 · 재연결 대기");
         const old = pc; pc = null; old.close();
-        retry = setTimeout(connect, Math.min(5000, 700 * attempts));
+        retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(attempts, 4)));
+      };
+      if (peer.connectionState === "failed") reconnect();
+      else if (peer.connectionState === "disconnected") {
+        clearTimeout(disconnectTimer);
+        disconnectTimer = setTimeout(() => {
+          if (peer.connectionState === "disconnected") reconnect();
+        }, 8000);
       }
     };
     try {
       const offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
+      // 후보를 모아서 한 번에 보낸다. 안 모으면 서버가 폰 후보를 몰라
+      // prflx 발견에 의존하고 consent 체크가 불안정해진다.
+      if (peer.iceGatheringState !== "complete") {
+        await Promise.race([
+          new Promise((res) => peer.addEventListener("icegatheringstatechange", () => {
+            if (peer.iceGatheringState === "complete") res();
+          })),
+          new Promise((res) => setTimeout(res, 2500)),
+        ]);
+      }
       const answer = await api("/api/stream/offer", {method: "POST",
         body: {sdp: peer.localDescription.sdp, type: peer.localDescription.type}});
       if (pc !== peer) return;

@@ -7,7 +7,7 @@ from recorder.demo import FakePlayer
 from recorder.library import RecorderError
 from recorder.obs import FakeObs
 from recorder.server import create_app
-from recorder.stream import StreamManager, pick_target, pts_for
+from recorder.stream import StreamManager, filter_sdp_candidates, pick_target, pts_for
 
 
 def test_pts_share_origin():
@@ -126,3 +126,28 @@ def test_offer_failure_is_recorder_error_not_500():
     with pytest.raises(RecorderError, match="스트림 연결 실패"):
         asyncio.run(mgr.handle_offer("not-an-sdp", "offer"))
     assert mgr.peers == set()  # 실패한 피어가 남지 않는다
+
+
+def test_filter_sdp_candidates_keeps_tailscale_and_lan_only():
+    sdp = "\r\n".join([
+        "v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96",
+        "a=candidate:1 1 udp 1 100.72.70.28 5000 typ host",
+        "a=candidate:2 1 udp 1 192.168.0.10 5000 typ host",
+        "a=candidate:3 1 udp 1 169.254.12.14 5000 typ host",
+        "a=candidate:4 1 udp 1 fd7a:115c:a1e0::1 5000 typ host",
+        "a=rtpmap:96 VP8/90000", ""])
+    out = filter_sdp_candidates(sdp)
+    assert "100.72.70.28" in out and "192.168.0.10" in out
+    assert "169.254" not in out and "fd7a" not in out
+    # 전부 걸러지면 원본 유지
+    only_bad = "a=candidate:1 1 udp 1 169.254.1.1 5000 typ host\r\n"
+    assert filter_sdp_candidates(only_bad) == only_bad
+
+
+def test_stream_js_waits_for_candidates_and_grace():
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "recorder/static/stream.js").read_text()
+    assert "icegatheringstatechange" in js
+    assert "8000" in js  # disconnected 유예
+    main = (Path(__file__).parent.parent / "recorder/__main__.py").read_text()
+    assert "_Mask" in main and "aioice" in main

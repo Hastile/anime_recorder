@@ -21,7 +21,9 @@ import asyncio
 import base64
 import io
 import json
+import ipaddress
 import logging
+import re
 import time
 import urllib.error
 import urllib.request
@@ -38,6 +40,33 @@ log = logging.getLogger(__name__)
 def pts_for(capture_ts: float, origin: float, clock: int) -> int:
     """캡처 시각을 공통 원점 기준 pts로. 음수는 0으로 자른다."""
     return max(0, int(round((capture_ts - origin) * clock)))
+
+def _usable_candidate_ip(ip: str) -> bool:
+    """Tailscale(100.64/10)과 사설 LAN만 남긴다. 링크로컬/IPv6 후보는
+    바인드 실패와 체크 지연만 만들어 연결을 늦춘다."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if addr.version != 4 or addr.is_link_local or addr.is_loopback:
+        return False
+    return addr in ipaddress.ip_network("100.64.0.0/10") or addr.is_private
+
+
+def filter_sdp_candidates(sdp: str) -> str:
+    """answer SDP에서 쓸모없는 ICE 후보 줄을 제거한다. 후보가 전부
+    걸러지면 원본을 그대로 둔다(연결 기회 자체를 없애지 않기 위해)."""
+    lines = sdp.splitlines()
+    kept, dropped = [], 0
+    for line in lines:
+        m = re.match(r"a=candidate:\S+ \d+ \w+ \d+ (\S+) \d+ typ ", line)
+        if m and not _usable_candidate_ip(m.group(1)):
+            dropped += 1
+            continue
+        kept.append(line)
+    if dropped and not any(l.startswith("a=candidate:") for l in kept):
+        return sdp
+    return "\r\n".join(kept) + "\r\n"
 
 
 def pick_target(targets: list[dict], current_url: str | None = None) -> dict | None:
@@ -121,6 +150,8 @@ class StreamManager:
         self._tasks: set[asyncio.Task] = set()
         self._audio_stream = None
         self._lock = asyncio.Lock()
+        self._peer_tracks: dict = {}
+        self._grace: dict = {}
 
     # ---- 상태 ---------------------------------------------------------
     def status(self) -> dict:
@@ -138,11 +169,18 @@ class StreamManager:
         from aiortc.mediastreams import MediaStreamError
         import av
 
+        last = None
         while True:
-            item = await inner.queue.get()
+            try:
+                item = await asyncio.wait_for(inner.queue.get(), timeout=1.0)
+            except TimeoutError:
+                if last is None:
+                    continue
+                item = (last, time.monotonic())  # 정지 화면에서도 RTP를 흘려 consent 유지
             if item is None:
                 raise MediaStreamError
             jpeg, ts = item
+            last = jpeg
             try:
                 container = av.open(io.BytesIO(jpeg))
                 frame = next(container.decode(video=0))
@@ -275,9 +313,14 @@ class StreamManager:
             pc.addTrack(video)
             pc.addTrack(audio)
 
+            # 폰 한 대가 보는 구조다. 옛 피어를 먼저 닫아야 재연결마다
+            # 피어가 쌓여 consent 만료 로그와 후보 체크가 겹치지 않는다.
+            for old_pc, (old_v, old_a) in list(self._peer_tracks.items()):
+                await self._close_peer(old_pc, old_v, old_a)
             async with self._lock:
                 first = not self.peers
                 self.peers.add(pc)
+                self._peer_tracks[pc] = (video, audio)
                 self.video_tracks.add(video)
                 self.audio_tracks.add(audio)
                 if first:
@@ -291,15 +334,36 @@ class StreamManager:
 
             @pc.on("connectionstatechange")
             async def _on_state():
-                if pc.connectionState in ("failed", "closed", "disconnected"):
+                state = pc.connectionState
+                if state in ("connected", "completed"):
+                    task = self._grace.pop(pc, None)
+                    if task:
+                        task.cancel()
+                elif state == "disconnected":
+                    # 일시적 disconnected로 바로 끊으면 재연결 루프가 된다.
+                    # 10초 유예 안에 돌아오지 않을 때만 정리한다.
+                    async def _expire():
+                        await asyncio.sleep(10)
+                        if pc.connectionState == "disconnected":
+                            await self._close_peer(pc, video, audio)
+                    old = self._grace.pop(pc, None)
+                    if old:
+                        old.cancel()
+                    self._grace[pc] = asyncio.create_task(_expire())
+                elif state in ("failed", "closed"):
                     await self._close_peer(pc, video, audio)
 
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=sdp_type))
             answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
             # LAN/Tailscale host 후보만으로 닿으므로 ICE 수집 완료까지 기다려 한 번에 답한다.
-            for _ in range(100):
+            # 쓸모없는 인터페이스 바인드 시도가 수집을 늦춘다. 후보가
+            # 하나라도 잡히면 최대 2초까지만 기다리고 답한다.
+            for _ in range(40):
                 if pc.iceGatheringState == "complete":
+                    break
+                if pc.localDescription and "a=candidate:" in pc.localDescription.sdp:
+                    await asyncio.sleep(0.3)
                     break
                 await asyncio.sleep(0.05)
         except RecorderError:
@@ -312,10 +376,15 @@ class StreamManager:
                 await self._close_peer(pc, video, audio)
             self.error = f"스트림 연결 실패 ({type(exc).__name__}: {exc})"
             raise RecorderError(self.error) from exc
-        return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
+        return {"sdp": filter_sdp_candidates(pc.localDescription.sdp),
+                "type": pc.localDescription.type}
 
     async def _close_peer(self, pc, video, audio) -> None:
+        task = self._grace.pop(pc, None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
         async with self._lock:
+            self._peer_tracks.pop(pc, None)
             self.peers.discard(pc)
             self.video_tracks.discard(video)
             self.audio_tracks.discard(audio)

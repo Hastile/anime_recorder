@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import socket
 
 import uvicorn
@@ -30,6 +31,20 @@ def main() -> None:
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # OBS 라이브러리가 비밀번호를 그대로 찍는다. 모든 핸들러에 마스킹을 건다.
+    class _Mask(logging.Filter):
+        def filter(self, record):
+            msg = record.getMessage()
+            masked = re.sub(r"(password|token)(['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+",
+                            r"\1\2***", msg, flags=re.I)
+            if masked != msg:
+                record.msg, record.args = masked, ()
+            return True
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(_Mask())
+    # ICE 후보 바인드 실패 등 라이브러리 소음은 경고 이상만 본다.
+    for name in ("aioice", "aiortc", "obsws_python"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     cfg = load_config(args.config)
     player = None
     if args.demo:
