@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .isolation import ANTI_THROTTLE_ARGS, WindowControl, effective_position, profile_pids
 from .audio import SILENCE
+from .urls import normalize_url
 
 log = logging.getLogger(__name__)
 
@@ -338,6 +339,8 @@ class BrowserController:
             route.fallback()
 
     def open(self, url: str, *, list_only=False) -> None:
+        if url != "about:blank":
+            url = normalize_url(url)
         def go():
             if not self._alive():
                 self._close_ctx()

@@ -48,6 +48,8 @@ class LinkService : AccessibilityService() {
             "com.naver.whale", "com.microsoft.emmx", "org.mozilla.firefox", "org.mozilla.firefox_beta",
             "com.brave.browser", "com.opera.browser", "com.vivaldi.browser", "com.kiwibrowser.browser",
         )
+        // 제어/공백/방향/제로폭/BOM 등 보이지 않는 문자
+        private val INVISIBLE = Regex("[\\u0000-\\u0020\\u007F\\u00A0\\u00AD\\u1680\\u2000-\\u200F\\u2028-\\u202E\\u205F\\u2060-\\u2064\\u2066-\\u206F\\uFEFF]")
         private val URL_BAR_IDS = listOf(
             "url_bar", "location_bar_edit_text", "mozac_browser_toolbar_url_view", "url_field", "address_bar_text",
         )
@@ -133,9 +135,19 @@ class LinkService : AccessibilityService() {
     }
 
     private fun normalizeUrl(text: String?): String? {
-        val t = text?.trim().orEmpty()
-        if (t.isEmpty() || t.contains(' ') || !t.contains('.')) return null
-        return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
+        // 주소창 텍스트에는 LRM(U+200E) 등 방향/제로폭 문자가 섞일 수 있다.
+        // 그대로 보내면 PC 브라우저가 invalid URL로 거부한다.
+        val t = text.orEmpty().replace(INVISIBLE, "")
+        if (t.isEmpty()) return null
+        val withScheme = when {
+            t.startsWith("http://", true) -> "http://" + t.substring(7)
+            t.startsWith("https://", true) -> "https://" + t.substring(8)
+            t.contains("://") -> return null
+            else -> "https://$t"
+        }
+        val host = withScheme.substringAfter("://").substringBefore('/').substringBefore('?')
+        if (!host.contains('.')) return null
+        return withScheme
     }
 
     // ---- 플로팅 버튼 ------------------------------------------------------

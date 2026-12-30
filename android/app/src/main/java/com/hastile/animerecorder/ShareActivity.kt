@@ -14,7 +14,9 @@ class ShareActivity : Activity() {
         super.onCreate(savedInstanceState)
         val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
-        val url = Regex("""https?://\S+""").find(text)?.value
+        // 공유 텍스트에도 LRM 등 보이지 않는 문자가 섞일 수 있다 (공백은 구분자라 유지).
+        val cleaned = text.replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u00AD\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF]"), "")
+        val url = Regex("""https?://\S+""").find(cleaned)?.value
 
         val store = HostStore(this)
         val host = store.get(store.lastHostId)

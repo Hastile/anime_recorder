@@ -22,6 +22,7 @@ from .isolation import process_memory, APP_AUDIO_KINDS, WINDOW_KINDS
 from .obs import ObsError
 from .sessions import Session, SessionStore
 from .stream import StreamManager
+from .urls import normalize_url
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class LegacyPlayer:
         self.cfg = cfg
 
     def open(self, url: str) -> None:
+        url = normalize_url(url)
         b = self.cfg.browser
         exe = find_browser(b.executable)
         if not exe:
@@ -228,6 +230,14 @@ class Recorder:
               scene_note: str = "", prefix: str | None = None, expected_episode: str = "",
               lead_seconds: float = 3.0, origin: str = "") -> Session:
         """live: 폰에서 지금 재생 중인 위치를 보낸 경우. PC 준비에 걸린 시간만큼 앞으로 맞춘다."""
+        if url:
+            try:
+                # 폰 주소창에서 읽은 주소에는 LRM 등 보이지 않는 문자가 섞일 수 있다.
+                url = normalize_url(url)
+            except ValueError as e:
+                self.last_error = str(e)
+                self.event(f"녹화 시작 실패: {e}", "error")
+                raise RecorderError(str(e)) from e
         requested = time.monotonic()
         phone_position = start_at if live else None
         with self._lock:
@@ -374,6 +384,11 @@ class Recorder:
             return ""
 
     def browse(self, req: Action):
+        if req.url:
+            try:
+                req = req.model_copy(update={"url": normalize_url(req.url)})
+            except ValueError as e:
+                raise RecorderError(str(e)) from e
         with self._lock:
             if not hasattr(self.player, "call"):
                 raise RecorderError("사이트 탐색은 Playwright가 필요합니다")
@@ -445,6 +460,7 @@ class Recorder:
 
     def _open_window(self, url, *, list_only=False):
         if url:
+            url = normalize_url(url)
             origin(url)
         if isinstance(self.player, LegacyPlayer):
             raise RecorderError("무음 경로를 확인하려면 Playwright가 필요합니다")
