@@ -144,17 +144,40 @@ def filename(info, seconds, memo="", prefix=None):
     return safe_filename(f"{stem} {memo.strip()}".strip())
 
 
+def short_query(translated):
+    """긴 제목 검색이 빈 결과일 때 다시 시도할 짧은 검색어.
+
+    "Bleach: Thousand-Year Blood War"처럼 콜론 뒤 부제가 붙은 제목은
+    사이트 검색이 부분 일치로 못 찾을 수 있어 첫 구간만으로 재검색한다.
+    """
+    head = re.split(r"[:\-]", translated or "", maxsplit=1)[0].strip()
+    return head if len(head) >= 3 and head != (translated or "").strip() else ""
+
+
 def search(page, query=""):
     cards = page.locator('a[href^="/anime/"]')
     try:
         cards.first.wait_for(state="attached", timeout=8500)
-    except Exception as exc:
-        shown = translate_query(query) if query else ""
-        hint = f" (변환된 검색어: {shown})" if shown and shown != query.strip() else ""
-        raise ValueError(
-            f"'{query.strip()}' 검색 결과가 없습니다{hint}. "
-            "영문 또는 로마자 제목으로 다시 검색하세요 (예: Bleach, Frieren)"
-        ) from exc
+    except Exception:
+        retry = short_query(translate_query(query)) if query else ""
+        if not retry:
+            shown = translate_query(query) if query else ""
+            hint = f" (변환된 검색어: {shown})" if shown and shown != query.strip() else ""
+            raise ValueError(
+                f"'{query.strip()}' 검색 결과가 없습니다{hint}. "
+                "영문 또는 로마자 제목으로 다시 검색하세요 (예: Bleach, Frieren)")
+        page.goto(HOME + "/search?" + urlencode({"q": retry}),
+                  wait_until="domcontentloaded")
+        cards = page.locator('a[href^="/anime/"]')
+        try:
+            cards.first.wait_for(state="attached", timeout=8500)
+        except Exception as exc:
+            shown = translate_query(query)
+            raise ValueError(
+                f"'{query.strip()}' 검색 결과가 없습니다 (변환된 검색어: {shown}, "
+                f"짧은 검색어 '{retry}' 재시도도 실패). "
+                "영문 또는 로마자 제목으로 다시 검색하세요 (예: Bleach, Frieren)"
+            ) from exc
     rows = cards.evaluate_all("""els => els.map(a => ({
         url:a.href, title:(a.querySelector('img')?.alt || a.querySelector('h3')?.textContent || '').trim()
     }))""")
@@ -165,7 +188,10 @@ def search(page, query=""):
             results.setdefault(key, row)
     if not results:
         raise ValueError("작품 링크 또는 제목을 찾지 못했습니다")
-    return {"results": list(results.values()), "title": f"Reanime · 검색 결과 {len(results)}개"}
+    rows_out = list(results.values())
+    if "천년혈전" in (query or ""):
+        rows_out.sort(key=lambda r: "thousand-year" not in r["title"].lower())
+    return {"results": rows_out, "title": f"Reanime · 검색 결과 {len(results)}개"}
 
 
 def listing(page):

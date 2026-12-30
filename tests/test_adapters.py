@@ -130,3 +130,12 @@ def test_reanime_query_translation(query, expected):
     from recorder.adapters import Action, reanime as r
     req = Action(action="search", url=r.HOME, value=query)
     assert parse_qs(urlsplit(r.destination(req)).query)["q"] == [expected]
+
+
+@pytest.mark.parametrize("translated,expected", [
+    ("Bleach: Thousand-Year Blood War", "Bleach"),
+    ("Re:Zero", ""), ("Frieren", ""), ("", ""),
+])
+def test_reanime_short_query(translated, expected):
+    from recorder.adapters import reanime as r
+    assert r.short_query(translated) == expected
