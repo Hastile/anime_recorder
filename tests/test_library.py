@@ -140,3 +140,14 @@ def test_rename_retries_when_obs_is_still_finalizing(library, monkeypatch):
     monkeypatch.setattr("recorder.core.time.sleep", finalize)
     rec._rename_file_later(s.id)
     assert (root / "final.mkv").is_file()
+
+
+def test_session_create_phone_mode(library):
+    # core.start가 넘기는 mode/phone_position/lead_seconds를 create가 받아야 한다.
+    # 원격 sessions.py가 옛 버전이라 mode에서 터진 회귀 방지.
+    rec, _, _ = library
+    s = rec.sessions.create(title="폰 녹화", url="https://reanime.cz", start_at=571.83,
+                            source=None, mode="phone", phone_position=571.83, lead_seconds=3.0)
+    assert s.mode == "phone" and s.phone_position == 571.83 and s.lead_seconds == 3.0
+    loaded = rec.sessions.get(s.id)
+    assert loaded.mode == "phone" and loaded.lead_seconds == 3.0

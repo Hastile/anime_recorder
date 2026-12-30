@@ -22,6 +22,9 @@ class Session:
     start_at: float | None = None  # 영상 시작 위치(초)
 
     source: dict | None = None
+    mode: str = "pc"  # phone=폰 시청+PC 녹화, pc=PC 재생/스트림 폴백
+    phone_position: float | None = None
+    lead_seconds: float = 0.0
 
     @classmethod
     def from_dict(cls, d: dict) -> "Session":
@@ -40,14 +43,16 @@ class SessionStore:
             raise KeyError(sid)
         return self.dir / f"{sid}.json"
 
-    def create(self, title: str = "", url: str = "", start_at: float | None = None, source=None) -> Session:
+    def create(self, title: str = "", url: str = "", start_at: float | None = None, source=None,
+               mode: str = "pc", phone_position: float | None = None, lead_seconds: float = 0.0) -> Session:
         now = datetime.now()
         s = Session(
             id=now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4],
             title=title or now.strftime("%Y-%m-%d %H-%M 녹화"),
             url=url,
             started_at=now.isoformat(timespec="seconds"),
-            start_at=start_at, source=source,
+            start_at=start_at, source=source, mode=mode,
+            phone_position=phone_position, lead_seconds=lead_seconds,
         )
         self.save(s)
         return s
