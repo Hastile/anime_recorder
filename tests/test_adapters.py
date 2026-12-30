@@ -104,6 +104,13 @@ def test_reanime_public_pages(chromium, tmp_path):
     ("ONE PIECE", "488", "E0488"), ("Bleach: Thousand-Year Blood War", "45", "TYBW E45"),
     ("Pokémon Horizons: The Series", "160", "PM2023 E160"),
     ("Frieren: Beyond Journey’s End", "2", "S1 E02"),
+    # 스틸 볼 런: Reanime은 스테이지별로 1화부터 세고 파일은 통산 회차다.
+    ("Steel Ball Run: JoJo's Bizarre Adventure 1st Stage", "1", "E01"),
+    ("Steel Ball Run: JoJo's Bizarre Adventure 2nd Stage", "1", "E02"),
+    ("Steel Ball Run: JoJo's Bizarre Adventure 2nd Stage", "3", "E04"),
+    ("Steel Ball Run: JoJo's Bizarre Adventure 2nd Stage", "11", "E12"),
+    ("Steel Ball Run: JoJo's Bizarre Adventure 2nd Stage", "12", "E12"),
+    ("Steel Ball Run: JoJo's Bizarre Adventure 4th Stage", "1", "E13"),
 ])
 def test_reanime_naming(title, number, expected):
     from recorder.adapters import reanime as r

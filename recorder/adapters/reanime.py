@@ -188,6 +188,21 @@ def metadata(url, title):
                 if label_number <= count:
                     label_number += offset
                 break
+    if re.search(r"Steel Ball Run", name, re.I):
+        # Reanime은 스테이지를 별도 작품으로 나눠 1화부터 다시 세지만 기존
+        # 파일은 1st STAGE(47분 특별편)를 1화로 치는 통산 회차(E01, E02…)다.
+        # 2nd STAGE 항목은 3rd STAGE까지 11화, 4th~6th STAGE는 12화 예정.
+        for marker, stage_no, offset, count in [
+            (r"[4-6](?:th|nd|rd)\s+Stage", 4, 12, 12),
+            (r"[23](?:nd|rd)\s+Stage", 2, 1, 11),
+            (r"1st\s+Stage", 1, 0, 1),
+        ]:
+            if re.search(marker, name, re.I):
+                part = stage_no
+                # 이미 통산 회차로 보이는 번호는 이중 보정하지 않는다.
+                if label_number <= count:
+                    label_number += offset
+                break
     label = "E" + str(label_number).zfill(width) + dot + fraction
     return dict(key=key, name=name, season=season, episode=number, prefix=prefix, label=label, part=part)
 
