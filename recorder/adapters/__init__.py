@@ -101,7 +101,7 @@ class Adapters:
             if reanime.matches(page.url):
                 if action == "search":
                     step = "Reanime 검색 결과 (영문 또는 로마자 검색어 확인)"
-                    return reanime.search(page)
+                    return reanime.search(page, req.value)
                 if action == "episodes":
                     step = "Reanime 회차 목록"
                     return reanime.listing(page)

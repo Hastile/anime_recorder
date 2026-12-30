@@ -1,5 +1,4 @@
 from pathlib import Path
-
 import pytest
 
 from recorder.adapters import Action, Adapters, Spec, origin
@@ -115,3 +114,19 @@ def test_reanime_naming(title, number, expected):
     info = r.metadata(url, heading)
     assert r.filename(info, 571.99, "한/줄") == expected+" 0931 한_줄"
     assert r.filename(info, 3723.6, prefix="") == info["label"]+" 010203"
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("블리치 천년혈전", "Bleach: Thousand-Year Blood War"),
+    ("블리치 천년혈전 2부", "Bleach: Thousand-Year Blood War"),
+    ("천년혈전", "Bleach: Thousand-Year Blood War"),
+    ("블리치", "Bleach"), ("프리렌 2기", "Frieren"), ("장송의 프리렌", "Frieren"),
+    ("귀멸의 칼날", "Demon Slayer"), ("체인소맨", "Chainsaw Man"),
+    ("Bleach", "Bleach"), ("모르는 작품", "모르는 작품"),
+])
+def test_reanime_query_translation(query, expected):
+    from urllib.parse import parse_qs, urlsplit
+
+    from recorder.adapters import Action, reanime as r
+    req = Action(action="search", url=r.HOME, value=query)
+    assert parse_qs(urlsplit(r.destination(req)).query)["q"] == [expected]

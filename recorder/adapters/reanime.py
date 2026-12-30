@@ -8,12 +8,39 @@ HOME = "https://reanime.cz"
 EP = r"\d{1,5}(?:\.\d{1,2})?"
 ALIASES = {
     "장송의 프리렌": "Frieren", "프리렌": "Frieren", "원피스": "One Piece",
+    "블리치 천년혈전": "Bleach: Thousand-Year Blood War", "천년혈전": "Bleach: Thousand-Year Blood War",
     "블리치": "Bleach", "나의 히어로 아카데미아": "My Hero Academia", "나히아": "My Hero Academia",
     "주술회전": "Jujutsu Kaisen", "리제로": "Re:Zero", "re제로": "Re:Zero",
-    "포켓몬스터": "Pokemon", "드래곤볼": "Dragon Ball", "무직전생": "Mushoku Tensei",
-    "명탐정 코난": "Detective Conan", "사이버펑크": "Cyberpunk", "프리큐어": "Precure",
-    "진격의 거인": "Attack on Titan", "죠죠": "JoJo", "전생슬": "That Time I Got Reincarnated",
+    "포켓몬스터": "Pokemon", "포켓몬": "Pokemon", "드래곤볼": "Dragon Ball", "무직전생": "Mushoku Tensei",
+    "명탐정 코난": "Detective Conan", "코난": "Detective Conan", "사이버펑크": "Cyberpunk", "프리큐어": "Precure",
+    "진격의 거인": "Attack on Titan", "죠죠의 기묘한 모험": "JoJo", "죠죠": "JoJo", "스틸 볼 런": "Steel Ball Run",
+    "전생슬": "That Time I Got Reincarnated", "귀멸의 칼날": "Demon Slayer", "체인소 맨": "Chainsaw Man",
+    "체인소맨": "Chainsaw Man", "스파이 패밀리": "Spy x Family", "원펀맨": "One Punch Man",
+    "나루토": "Naruto", "보루토": "Boruto", "하이큐": "Haikyu", "약사의 혼잣말": "The Apothecary Diaries",
+    "던전밥": "Delicious in Dungeon", "마슐": "Mashle", "괴수 8호": "Kaiju No. 8", "단다단": "Dandadan",
+    "사카모토 데이즈": "Sakamoto Days", "마도카 마기카": "Madoka Magica", "마마마": "Madoka Magica",
+    "에반게리온": "Evangelion", "강철의 연금술사": "Fullmetal Alchemist", "헌터x헌터": "Hunter x Hunter",
+    "헌터헌터": "Hunter x Hunter", "은혼": "Gintama", "블랙클로버": "Black Clover", "블랙 클로버": "Black Clover",
+    "일곱 개의 대죄": "The Seven Deadly Sins", "일곱개의 대죄": "The Seven Deadly Sins",
+    "황천의 츠가이": "Yomi no Tsugai", "윈드 브레이커": "Wind Breaker", "장송의프리렌": "Frieren",
 }
+
+
+def translate_query(query):
+    """한국어 검색어를 Reanime이 찾는 영문 제목으로 바꾼다.
+
+    정확히 일치하지 않아도 별칭이 검색어 안에 들어 있으면 가장 긴 별칭으로
+    변환한다(예: "블리치 천년혈전 2부", "프리렌 2기"). 별칭이 없으면
+    원문 그대로 검색하고, 결과 없음 안내는 search()가 맡는다.
+    """
+    text = re.sub(r"\s+", " ", (query or "").strip())
+    key = text.lower()
+    if key in ALIASES:
+        return ALIASES[key]
+    for alias in sorted(ALIASES, key=len, reverse=True):
+        if alias in key:
+            return ALIASES[alias]
+    return text
 
 
 def matches(url):
@@ -42,7 +69,7 @@ def destination(req):
         query = req.value.strip()
         if not query:
             raise RecorderError("Reanime 검색어를 입력하세요")
-        return HOME + "/search?" + urlencode({"q": ALIASES.get(query.lower(), query)})
+        return HOME + "/search?" + urlencode({"q": translate_query(query)})
     if req.action in ("episodes", "watch"):
         key = slug(req.url)
         if not key:
@@ -117,9 +144,17 @@ def filename(info, seconds, memo="", prefix=None):
     return safe_filename(f"{stem} {memo.strip()}".strip())
 
 
-def search(page):
+def search(page, query=""):
     cards = page.locator('a[href^="/anime/"]')
-    cards.first.wait_for(state="attached", timeout=8500)
+    try:
+        cards.first.wait_for(state="attached", timeout=8500)
+    except Exception as exc:
+        shown = translate_query(query) if query else ""
+        hint = f" (변환된 검색어: {shown})" if shown and shown != query.strip() else ""
+        raise ValueError(
+            f"'{query.strip()}' 검색 결과가 없습니다{hint}. "
+            "영문 또는 로마자 제목으로 다시 검색하세요 (예: Bleach, Frieren)"
+        ) from exc
     rows = cards.evaluate_all("""els => els.map(a => ({
         url:a.href, title:(a.querySelector('img')?.alt || a.querySelector('h3')?.textContent || '').trim()
     }))""")
