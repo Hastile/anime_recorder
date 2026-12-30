@@ -210,7 +210,11 @@ function renameSession(s) {
 click("#rename",() => act(() => api("/api/recordings/"+state.session.id,
   {method:"PATCH",body:{title:$("#live-title").value}}),"종료 후 적용됩니다"));
 click("#pause",() => act(() => post("/api/record/"+(state.obs.paused?"resume":"pause"))));
-click("#play",() => act(() => post("/api/player/"+(state.player.paused?"play":"pause"))));
+click("#play",() => {
+  // 재생이 곧 소리 켜기: 같은 탭으로 스트림(영상+소리)도 시작한다.
+  if (state.player.paused) window.ensureStream?.();
+  act(() => post("/api/player/"+(state.player.paused?"play":"pause")));
+});
 for (const [id,delta] of [["#back",-10],["#forward",10]])
   click(id,() => act(() => post("/api/player/seek",{delta})));
 
@@ -221,8 +225,8 @@ function renderStatus() {
   dot("#dot-browser", b.alive, false);
   dot("#dot-audio", a.route_checked, !a.error);
   const idleHome = !p?.found && !obs.recording;
-  $("#home").hidden = !idleHome;
-  $("#stage-msg").hidden = idleHome || document.body.classList.contains("streaming");
+  $("#home").hidden = !idleHome;  // 최근 목록은 비디오 아래에, 겹치지 않게
+  $("#stage-msg").hidden = document.body.classList.contains("streaming");
   text("#conn",obs.connected ? "OBS 연결" : "OBS 끊김");
   $("#conn").className = obs.connected?"ok":"bad";
   text("#disk",disk ? gb(disk.free) : "");
@@ -246,7 +250,10 @@ function renderStatus() {
     $("#live-title").value = session.title; $("#live-title").dataset.id = session.id;
   }
   const warnings = isolation.filter(x => x.level==="warn");
-  text("#warning", a.error || (warnings.length ? "상태 점검 · 확인 필요 "+warnings.length+"건 ›" : "상태 점검 ›"));
+  const streamError = state.stream?.error;
+  $("#warning").hidden = !(a.error || streamError || warnings.length);
+  text("#warning", a.error || streamError ||
+    ("상태 점검 · 확인 필요 "+warnings.length+"건 ›"));
   const lines = [
     "OBS  " + (obs.error || (obs.recording ? (obs.paused ? "일시정지":"녹화 중") : "대기")),
     "녹화 폴더  " + (obs.record_directory || "미확인"),
@@ -261,6 +268,8 @@ function renderStatus() {
       (p.muted?"음소거":"볼륨 "+Math.round((p.volume??1)*100)+"%") : "영상 없음",
     "출력  "+a.render+" · "+(a.route_checked?"무음 경로 시험 통과":"미확인"),
     "폰 오디오  "+a.listeners+"대 · 예상 지연 "+(a.latency_ms??"—")+" ms · 누락 "+a.drops,
+    "폰 스트림  "+(state.stream?.connected ? "연결 · 프레임 "+state.stream.frames : "꺼짐"),
+    state.stream?.error,
     a.error
   ];
   text("#report",lines.filter(Boolean).join("\n"));
@@ -339,6 +348,7 @@ async function siteAction(action,url="",value="") {
     }
     if (["watch","next","previous"].includes(action)) {
       $("#url").value = ""; $("#start-at").value = ""; $("#automatic").checked=true; go(null);
+      window.ensureStream?.();  // 재생 시작이 곧 소리 켜기
     }
     await refresh();
   } catch(e) {text("#site-status",e.message); toast(e.message,true);}

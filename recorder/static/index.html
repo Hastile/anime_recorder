@@ -25,13 +25,8 @@
 <section id="rec">
   <div class="stage">
     <video id="stream" playsinline></video>
-    <div id="stage-empty">
-      <p id="stage-msg">소리를 켜면 PC 화면과 소리가 여기로 옵니다</p>
-      <div id="home" hidden>
-        <div class="row"><input id="home-query" type="search" placeholder="작품명 · 예: 프리렌" aria-label="작품 검색"><button id="home-search">검색</button></div>
-        <h3>최근 본 영상</h3><div id="home-recent"></div>
-      </div>
-    </div>
+    <div id="stage-empty"><p id="stage-msg">재생하면 PC 화면과 소리가 여기로 옵니다</p></div>
+    <button id="sound-chip" hidden>소리 켜기</button>
     <small id="stream-state" role="status"></small>
   </div>
   <article class="track">
@@ -42,24 +37,28 @@
     <div class="row"><button id="back">−10초</button><button id="play" class="mint">재생</button><button id="forward">+10초</button></div>
     <div class="row"><button id="prev">이전화</button><select id="quality" aria-label="화질" disabled><option>화질</option></select><button id="next">다음화</button></div>
   </article>
-  <div class="row"><button id="sound">소리 켜기</button><small id="audio-state" role="status">폰 스트림 꺼짐</small></div>
+  <div id="home" hidden>
+    <div class="row"><input id="home-query" type="search" placeholder="작품명 · 예: 프리렌" aria-label="작품 검색"><button id="home-search">검색</button></div>
+    <h3>최근 본 영상</h3><div id="home-recent"></div>
+  </div>
   <div id="idle">
-    <div class="between" id="naming" hidden>
-      <label><input id="automatic" type="checkbox" checked> 자동 이름</label>
-      <button id="stem" aria-label="작품 접두어 변경"></button>
-    </div>
     <div class="row"><input id="title" placeholder="파일명 · 기본은 페이지 제목" aria-label="파일명"><select id="preset" aria-label="파일명 프리셋"></select></div>
     <button id="start" class="record">● REC</button>
-    <details id="direct"><summary>공유 주소 · 시작 위치 · 자동 정지</summary>
+    <details id="direct"><summary>이름 · 메모 · 공유 주소</summary>
+      <div class="between" id="naming" hidden>
+        <label><input id="automatic" type="checkbox" checked> 자동 이름</label>
+        <button id="stem" aria-label="작품 접두어 변경"></button>
+      </div>
       <input type="url" id="url" placeholder="https://… (비우면 현재 영상 또는 OBS 씬)" aria-label="공유 주소">
       <div class="row"><input id="start-at" placeholder="시작 12:34" aria-label="시작 위치"><label><input id="auto" type="checkbox" checked> 끝나면 정지</label></div>
+      <small id="audio-state" role="status"></small>
     </details>
   </div>
   <div id="live" hidden>
     <div class="row"><button id="pause">녹화 일시정지</button><button id="stop" class="record">■ STOP</button></div>
     <div class="row"><input id="live-title" aria-label="예약 파일명"><button id="rename">이름 예약</button></div>
   </div>
-  <button id="warning" class="link"></button>
+  <button id="warning" class="link" hidden></button>
   <div id="saved"></div>
 </section>
 </main>

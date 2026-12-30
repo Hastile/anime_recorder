@@ -22,6 +22,7 @@ import base64
 import io
 import json
 import time
+import urllib.error
 import urllib.request
 from fractions import Fraction
 
@@ -192,7 +193,10 @@ class StreamManager:
                                                          "maxHeight": self.cfg.height,
                                                          "everyNthFrame": 1}}))
                     while self.peers:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=10)
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=10)
+                        except TimeoutError:
+                            continue  # 정지 화면이면 프레임이 안 온다. 연결은 유지
                         msg = json.loads(raw)
                         if msg.get("method") != "Page.screencastFrame":
                             continue
@@ -209,7 +213,13 @@ class StreamManager:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 폰에 상태로 보여준다
-                self.error = f"스트림 영상 연결 실패: {exc}"
+                if isinstance(exc, (ConnectionRefusedError, urllib.error.URLError)) or \
+                        "Connection refused" in str(exc) or "timed out" in str(exc):
+                    # CDP 포트 없이 떠 있는 옛 전용 창이 가장 흔한 원인이다.
+                    self.error = ("전용 브라우저에 영상 포트가 없습니다. "
+                                  "전용 창을 닫고 폰에서 다시 재생하세요")
+                else:
+                    self.error = f"스트림 영상 연결 실패: {exc}"
                 await asyncio.sleep(1.5)
 
     # ---- 소스: VB-CABLE PCM ---------------------------------------------

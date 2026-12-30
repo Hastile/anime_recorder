@@ -17,7 +17,7 @@ button,input,select,textarea {font:inherit; color:inherit; padding:10px; border-
 button {cursor:pointer; font-weight:650; background:#27313e; font-size:15px}
 button:active {transform:scale(.98)}
 button:disabled,select:disabled {opacity:.5}
-button.mint,.record,#sound.on {color:#0e1721; background:var(--mint); border:none}
+button.mint,.record {color:#0e1721; background:var(--mint); border:none}
 .record {background:var(--warm); height:60px; font-size:20px; letter-spacing:1px}
 button.link {background:none; border:0; color:#ffca80; font-size:13px}
 button.danger,.bad {color:var(--warm)}
@@ -30,7 +30,6 @@ time,small,p,summary,#events,li,#report {font-size:14px; color:var(--dim)}
 progress {display:block; width:100%; height:6px; accent-color:var(--mint); margin:6px 0}
 #prev,#next,#quality {background:transparent; font-size:14px; text-align:center}
 #quality {padding:5px}
-#sound {flex:0 0 42%}
 #preset {max-width:115px; font-size:14px}
 #reload {width:auto}
 #report,#events,#suggestions {white-space:pre-line; line-height:1.85}
@@ -98,3 +97,9 @@ body.streaming #stage-empty {display:none}
 .sheet-close {width:auto; padding-inline:16px}
 nav {z-index:20}
 @media (max-height:700px) { .stage {aspect-ratio:16/8} }
+
+#sound-chip {position:absolute; right:10px; bottom:8px; width:auto; min-height:36px;
+  padding:6px 14px; font-size:13px; background:#000c; border-color:#ffffff55}
+#home {margin-bottom:10px}
+#home h3 {margin:14px 0 6px}
+#warning {text-align:left; padding-left:2px}

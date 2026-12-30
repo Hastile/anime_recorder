@@ -1,22 +1,73 @@
 // 폰용 WebRTC A/V 스트림. 영상과 소리를 한 PeerConnection으로 받아 동기를 맞춘다.
-// 실패하면 기존 WebSocket PCM 오디오로 폴백한다 (소리만).
+// 재생 버튼이 곧 소리 켜기다. 실패하면 기존 WebSocket PCM 오디오로 폴백하되,
+// 영상 실패 이유는 화면에 그대로 남긴다 (폴백 메시지에 덮이지 않게).
 (() => {
-  let pc = null, statsTimer = null, attempts = 0, retry = null, wanted = false;
+  let pc = null, statsTimer = null, frameTimer = null, attempts = 0, retry = null, wanted = false;
+  let frameSeen = false, fallbackNote = "";
   const video = () => $("#stream");
-  const message = (s) => { text("#audio-state", s); text("#stream-state", s); };
+  const message = (s) => text("#stream-state", s);
 
-  function stop(reason = "폰 스트림 꺼짐") {
-    wanted = false;
-    clearTimeout(retry); clearInterval(statsTimer);
+  function chip() {
+    const c = $("#sound-chip");
+    const v = video();
+    if (pc && frameSeen && v.muted) { c.hidden = false; c.textContent = "소리 켜기"; }
+    else if (pc || wanted) { c.hidden = false; c.textContent = "스트림 끄기"; }
+    else c.hidden = true;
+  }
+
+  function stop(reason = "") {
+    wanted = false; frameSeen = false; fallbackNote = "";
+    clearTimeout(retry); clearInterval(statsTimer); clearInterval(frameTimer);
     const old = pc; pc = null; old?.close();
     const v = video(); v.pause(); v.srcObject = null;
     document.body.classList.remove("streaming");
-    text("#sound", "소리 켜기"); $("#sound").classList.remove("on");
-    message(reason);
+    message(reason); chip();
+  }
+
+  // 자동재생 정책: 음소거로 먼저 재생해 화면부터 띄우고, 재생이 시작되면
+  // 음소거를 푼다. 음소거 해제가 막히면 칩을 눌러 켤 수 있게 남긴다.
+  async function playVideo(peer) {
+    const v = video();
+    v.muted = true;
+    try { await v.play(); } catch { /* 프레임이 오면 다시 시도 */ }
+    if (pc !== peer) return;
+    v.muted = false;
+    if (v.paused) { v.muted = true; v.play().catch(() => {}); }
+    chip();
+  }
+
+  function watchFrames(peer) {
+    clearInterval(frameTimer);
+    const started = Date.now();
+    frameTimer = setInterval(() => {
+      if (pc !== peer) return clearInterval(frameTimer);
+      const v = video();
+      if (v.videoWidth > 0 && v.readyState >= 2) {
+        if (!frameSeen) {
+          frameSeen = true;
+          document.body.classList.add("streaming");
+          message(fallbackNote || "스트림 수신 중");
+          chip();
+        }
+        return;
+      }
+      if (Date.now() - started > 6000) {
+        clearInterval(frameTimer);
+        const serverError = state?.stream?.error;
+        attempts++;
+        message("영상이 오지 않습니다" + (serverError ? " · " + serverError : "") +
+          (attempts < 3 ? " · 다시 연결합니다" : " · 전용 창을 닫고 다시 재생해 보세요"));
+        if (attempts < 3 && wanted) {
+          const old = pc; pc = null; old?.close();
+          retry = setTimeout(connect, 800);
+        }
+      }
+    }, 500);
   }
 
   async function connect() {
     if (!wanted) return;
+    frameSeen = false;
     message(attempts ? "다시 연결 중 · " + attempts : "스트림 연결 중…");
     const peer = pc = new RTCPeerConnection();
     peer.addTransceiver("video", {direction: "recvonly"});
@@ -24,12 +75,8 @@
     peer.ontrack = (e) => {
       if (pc !== peer) return;
       const v = video();
-      v.srcObject = e.streams[0];
-      v.muted = false;
-      v.play().catch(() => {});
-      document.body.classList.add("streaming");
-      attempts = 0;
-      message("스트림 수신 중");
+      if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
+      playVideo(peer);
     };
     peer.onconnectionstatechange = () => {
       if (pc !== peer) return;
@@ -47,9 +94,10 @@
         body: {sdp: peer.localDescription.sdp, type: peer.localDescription.type}});
       if (pc !== peer) return;
       await peer.setRemoteDescription(answer);
+      watchFrames(peer);
       clearInterval(statsTimer);
       statsTimer = setInterval(async () => {
-        if (pc !== peer || document.hidden) return;
+        if (pc !== peer || document.hidden || !frameSeen) return;
         try {
           const stats = await peer.getStats();
           let rtt = null, jitter = null;
@@ -66,19 +114,33 @@
     } catch (e) {
       if (pc === peer) pc = null;
       peer.close();
-      // 스트림이 안 되면 소리만이라도 기존 PCM으로 폴백
-      message("스트림 실패 (" + e.message + ") · 소리만 연결합니다");
+      // 스트림이 안 되면 소리만이라도 기존 PCM으로 폴백. 이유는 지우지 않는다.
+      fallbackNote = "영상 실패 (" + e.message + ") · 소리만 연결됨";
+      message(fallbackNote);
       wanted = false;
-      window.togglePcmAudio?.();
+      if (!window.pcmActive?.()) window.togglePcmAudio?.();
+      chip();
     }
   }
 
-  click("#sound", () => {
+  // 재생 버튼 등 사용자 탭에서 호출. 이미 켜져 있으면 아무것도 안 한다.
+  window.ensureStream = () => {
+    if (pc || wanted) return;
+    if (window.pcmActive?.()) return;  // 소리만 폴백 중이면 건드리지 않는다
+    wanted = true; attempts = 0; fallbackNote = "";
+    connect(); chip();
+  };
+  window.streamActive = () => !!(pc || wanted);
+  click("#sound-chip", () => {
+    const v = video();
+    if (pc && frameSeen && v.muted) { v.muted = false; v.play().catch(() => {}); chip(); return; }
     if (pc || wanted) return stop();
-    if (window.pcmActive?.()) return window.togglePcmAudio();
-    wanted = true; attempts = 0;
-    text("#sound", "소리 끄기"); $("#sound").classList.add("on");
-    connect();
+    window.ensureStream();
+  });
+  click("#stream", () => {  // 화면을 눌러도 재생/음소거 해제 재시도
+    const v = video();
+    if (v.srcObject && v.paused) playVideo(pc);
+    else if (v.srcObject && v.muted) { v.muted = false; chip(); }
   });
   window.addEventListener("pagehide", () => { if (pc) stop(); });
 })();

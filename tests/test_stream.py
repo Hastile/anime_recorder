@@ -59,6 +59,17 @@ def test_ui_is_player_first_with_sheets(tmp_path):
     assert 'data-tab=' not in html          # 탭 4개 제거
     assert html.count('class="sheet"') == 3  # 탐색/녹화본/상태 시트
     assert 'id="dot-obs"' in html and 'id="home-recent"' in html
+    # 재생이 곧 소리 켜기: 별도 소리 버튼 없이 작은 칩만 남는다
+    assert 'id="sound"' not in html and 'id="sound-chip"' in html
+    # 최근 목록은 비디오 영역 밖(아래)에 있어 겹쳐 보이지 않는다
+    assert html.index('id="home"') > html.index('class="track"')
+    app_js = client.get("/app.js").text
+    assert "ensureStream" in app_js          # 재생/회차 선택이 스트림을 켠다
+    stream_js = client.get("/stream.js").text
+    assert "muted = true" in stream_js       # 음소거로 먼저 재생해 화면부터 띄운다
+    assert "영상 실패" in stream_js          # 폴백해도 실패 이유를 남긴다
+    audio_js = client.get("/audio.js").text
+    assert 'text("#stream-state"' not in audio_js  # 폴백이 영상 상태를 덮지 않는다
     status = client.get("/api/status").json()
     assert status["stream"]["enabled"] is True
     assert status["stream"]["peers"] == 0
