@@ -205,7 +205,7 @@ private fun HostListScreen() {
             }
             val unpaired = found.filter { f -> hosts.none { it.id == f.id } }
             if (unpaired.isEmpty() && !scanning) {
-                item { Hint("찾은 PC가 없습니다. PC에서 서버(start.bat)가 실행 중인지, 같은 와이파이인지 확인하세요.") }
+                item { Hint("찾은 PC가 없습니다. 자동 검색은 같은 와이파이에서만 됩니다. 와이파이를 끄고 데이터+Tailscale로 쓰는 중이면 아래 'PC 추가'에서 PC의 Tailscale 주소(100.x.x.x)를 직접 입력하세요.") }
             }
             items(unpaired, key = { "f-" + it.id }) { f ->
                 FoundCard(f) { pairTarget = PairTarget(Api.baseUrl(f.ip, f.port), f.ip, f.info) }
@@ -445,9 +445,13 @@ private fun AddDialog(onDismiss: () -> Unit, onPair: (PairTarget) -> Unit, onSav
         scope.launch {
             val addr = address.trim()
             val base = Api.baseUrl(addr, port.toIntOrNull() ?: 8765)
-            val info = Api.info(base, 5000)
+            // 데이터+Tailscale 중계 경유면 첫 연결이 느릴 수 있어 길게 잡고 한 번 재시도
+            val info = Api.info(base, 8000) ?: Api.info(base, 8000)
             if (info == null) {
-                error = "PC를 찾을 수 없습니다. 주소와 서버 실행 여부를 확인하세요."
+                error = "PC를 찾을 수 없습니다. $base 로 닿지 않았어요. " +
+                    "① PC에서 서버(start.bat) 실행 중인지 ② 주소가 PC의 Tailscale 주소(100.x.x.x)인지 " +
+                    "(PC 이름만 넣으면 안 됩니다) ③ 폰 Tailscale이 켜져 있는지 확인하세요. " +
+                    "폰 브라우저에서 $base 를 열어 같은 화면이 뜨는지도 확인해 보세요."
             } else if (token.isBlank()) {
                 onPair(PairTarget(base, addr, info))
             } else {
@@ -468,7 +472,7 @@ private fun AddDialog(onDismiss: () -> Unit, onPair: (PairTarget) -> Unit, onSav
         title = { Text("PC 추가") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("PC의 IP, Tailscale 주소(100.x.x.x 또는 이름.ts.net) 또는 https 주소", color = Muted, fontSize = 13.sp)
+                Text("PC의 Tailscale 주소(100.x.x.x) 또는 이름.ts.net 전체 주소. PC 이름만 넣으면 데이터에서는 못 찾습니다. 토큰을 비우면 PIN으로 연결합니다.", color = Muted, fontSize = 13.sp)
                 OutlinedTextField(address, { address = it }, label = { Text("주소") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(port, { port = it.filter(Char::isDigit) }, label = { Text("포트") }, singleLine = true,

@@ -12,6 +12,7 @@ import uvicorn
 from .config import load_config
 from .core import Recorder
 from .obs import FakeObs, ObsController
+from .pairing import local_addresses
 from .server import create_app
 
 
@@ -62,6 +63,9 @@ def main() -> None:
     print("\n" + "=" * 56)
     print(" Anime Recorder 실행 중" + (" (데모 모드)" if args.demo else ""))
     print(f"  같은 와이파이:  http://{_lan_ip()}:{cfg.server.port}")
+    for a in local_addresses():
+        if a["kind"] == "tailscale":
+            print(f"  Tailscale:      http://{a['ip']}:{cfg.server.port}  <- 폰 앱 'PC 추가'에 이 주소를 입력")
     print(f"  접속 토큰:      {cfg.server.token}")
     print("  폰 앱: PC 목록에서 이 PC를 고르면 여기에 PIN이 뜹니다.")
     print("  밖에서 쓰려면 README의 Tailscale 설정을 참고하세요.")

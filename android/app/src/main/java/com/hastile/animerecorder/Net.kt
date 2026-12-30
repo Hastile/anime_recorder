@@ -26,11 +26,27 @@ class ApiException(val code: Int, message: String) : Exception(message)
 
 object Api {
     fun baseUrl(address: String, port: Int): String {
-        val a = address.trim().trimEnd('/')
-        return when {
-            a.startsWith("http://") || a.startsWith("https://") -> a
-            a.contains(':') && !a.contains('.') -> "http://[$a]:$port" // IPv6
-            else -> "http://$a:$port"
+        // 사용자가 붙여넣는 형태를 모두 받는다: 100.x.x.x / 100.x.x.x:8765 /
+        // 이름.ts.net / http://100.x.x.x:8765/ (경로 포함) / [IPv6]:8765
+        var a = address.trim().trimEnd('/')
+        val scheme = when {
+            a.startsWith("https://", true) -> "https"
+            a.startsWith("http://", true) -> "http"
+            else -> "http"
+        }
+        a = a.substringAfter("://", a).substringBefore('/')
+        if (a.startsWith("[")) { // [IPv6] 또는 [IPv6]:포트
+            val host = a.substringBefore(']') + "]"
+            val p = a.substringAfter("]:", "").toIntOrNull() ?: port
+            return "$scheme://$host:$p"
+        }
+        val hostPort = a.split(':')
+        return if (hostPort.size == 2 && hostPort[1].toIntOrNull() != null) {
+            "$scheme://${hostPort[0]}:${hostPort[1]}"
+        } else if (a.count { it == ':' } >= 2) {
+            "$scheme://[$a]:$port" // 포트 없는 IPv6
+        } else {
+            "$scheme://$a:$port"
         }
     }
 
