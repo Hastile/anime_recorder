@@ -44,6 +44,27 @@ def parse_time(text: str | float | None) -> float | None:
     return sec
 
 
+def frame_is_blank(data: bytes | None) -> bool | None:
+    """OBS 소스 스크린샷(JPEG)이 빈 화면인지. 판단 불가면 None.
+
+    검은/투명 캡처는 거의 균일한 색이라 밝기 분산이 0에 가깝다.
+    어두운 장면이라도 자막·UI·노이즈가 있으면 분산이 생긴다.
+    """
+    if not data:
+        return None
+    try:
+        import io
+
+        from PIL import Image, ImageStat
+
+        img = Image.open(io.BytesIO(data)).convert("L").resize((64, 36))
+        stat = ImageStat.Stat(img)
+        return stat.stddev[0] < 2.0
+    except Exception:  # noqa: BLE001 - Pillow 없음/디코딩 실패
+        # 균일한 640x360 JPEG는 수 KB 수준이다. 큰 파일은 내용이 있는 것.
+        return len(data) < 6000
+
+
 class LegacyPlayer:
     """Playwright가 없을 때: 브라우저만 띄우고 영상 조작은 하지 않는다."""
 
@@ -340,6 +361,8 @@ class Recorder:
                                         + f" (장면: {self._scene_label()})")
                 if audio.get("muted", True) or audio.get("monitoring") != "OBS_MONITORING_TYPE_NONE":
                     raise RecorderError("OBS 앱 오디오 음소거 해제와 모니터링 끄기를 확인하세요")
+            if url or current:
+                self._verify_capture()
             try:
                 self.obs.start()
             except ObsError as e:
@@ -774,13 +797,93 @@ class Recorder:
             if not name:
                 continue
             try:
-                self.obs.set_window(name, w.obs_value)
+                # 영상 소스는 WGC+제목 일치까지 고정한다. BitBlt로 남아 있으면
+                # Chromium 창이 검은 화면으로 찍힌다.
+                self.obs.set_window(name, w.obs_value,
+                                    capture=name == self.cfg.obs.video_source)
                 bound = True
             except ObsError as e:
                 self.event(f"OBS 소스 '{name}' 연결 실패: {e}", "error")
         if bound:
             self.event(f"녹화 창 연결: {w.title} ({w.exe})")
         self._isolation = (0.0, [])
+
+    def _capture_blank(self) -> bool | None:
+        name = self.cfg.obs.video_source
+        if not name:
+            return None
+        try:
+            return frame_is_blank(self.obs.screenshot(640, name=name))
+        except Exception:  # noqa: BLE001 - 스크린샷 실패는 판단 불가로
+            return None
+
+    def _fit_scene_item(self) -> None:
+        """영상 소스 장면 아이템이 캔버스 밖/0크기면 화면에 맞춘다."""
+        name = self.cfg.obs.video_source
+        if not name:
+            return
+        try:
+            scene = self.obs.scene_name()
+            item = next((i for i in self.obs.scene_items(scene)
+                         if i.get("sourceName") == name), None)
+            if not item or item.get("sceneItemId") is None:
+                return
+            t = item.get("sceneItemTransform") or {}
+            w = t.get("width") or 0
+            h = t.get("height") or 0
+            x, y = t.get("positionX") or 0, t.get("positionY") or 0
+            vs = self.obs.video_settings()
+            bw, bh = vs.get("base_width") or 1920, vs.get("base_height") or 1080
+            if w > 0 and h > 0 and x < bw and y < bh and x + w > 0 and y + h > 0:
+                return
+            self.obs.set_scene_item_transform(scene, item["sceneItemId"], {
+                "positionX": 0, "positionY": 0, "rotation": 0,
+                "scaleX": 1, "scaleY": 1, "alignment": 5,
+                "boundsType": "OBS_BOUNDS_SCALE_INNER",
+                "boundsAlignment": 0, "boundsWidth": bw, "boundsHeight": bh,
+                "cropLeft": 0, "cropRight": 0, "cropTop": 0, "cropBottom": 0,
+            })
+            self.event(f"영상 소스 '{name}' 장면 배치를 캔버스에 맞췄습니다")
+        except Exception as e:  # noqa: BLE001
+            self.event(f"영상 소스 장면 배치 확인 실패: {e}", "error")
+
+    def _verify_capture(self) -> None:
+        """녹화 전에 OBS가 실제로 프레임을 잡는지 확인한다.
+
+        바인딩 로그만으로는 빈 파일이 생기는 걸 못 막는다. 소스
+        스크린샷이 빈 화면이면 창을 화면 안 맨 뒤로 되돌려 재확인하고,
+        그래도 비면 녹화를 시작하지 않고 이유를 알린다.
+        """
+        self._fit_scene_item()
+        blank = self._capture_blank()
+        if blank is not True:
+            return
+        for _ in range(2):
+            self._sleep(0.7)
+            if self._capture_blank() is not True:
+                return
+        # 화면 밖 배치가 캡처를 죽이는 경우: 화면 안 맨 뒤로 되돌린다.
+        w = self.browser
+        if w and self.cfg.browser.hide_window:
+            self.event("캡처가 빈 화면이라 녹화 창을 화면 안 맨 뒤로 되돌립니다", "error")
+            self.win.restore_behind(w.hwnd)
+            self._sleep(0.7)
+            self._bind_obs(w)
+            self._sleep(0.7)
+            if self._capture_blank() is not True:
+                self.event("화면 안 배치에서는 캡처가 됩니다. 이번 녹화는 창을 맨 뒤에 둡니다")
+                return
+        settings = {}
+        try:
+            settings = self.obs.input_settings(self.cfg.obs.video_source)
+        except Exception:  # noqa: BLE001
+            pass
+        raise RecorderError(
+            "OBS 윈도우 캡처가 빈 화면입니다. 녹화를 시작하지 않았습니다. "
+            f"(소스: {self.cfg.obs.video_source}, 장면: {self._scene_label()}, "
+            f"method: {settings.get('method')}, priority: {settings.get('priority')}, "
+            f"window: {settings.get('window')}) "
+            "OBS에서 해당 소스 미리보기가 보이는지 확인하세요")
 
     def _guard_browser(self) -> None:
         """녹화 중 창이 최소화되면 캡처가 멈추므로 맨 뒤에서 다시 복원한다.

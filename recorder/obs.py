@@ -117,12 +117,34 @@ class ObsController:
     def monitor(self, name: str):
         return self._call("get_input_audio_monitor_type", name).monitor_type
 
-    def set_window(self, input_name: str, window: str) -> None:
-        """윈도우 캡처 / 응용 프로그램 오디오 캡처 소스가 잡을 창을 지정."""
-        self._call("set_input_settings", input_name, {"window": window}, True)
+    def set_window(self, input_name: str, window: str, *, capture: bool = False) -> None:
+        """윈도우 캡처 / 응용 프로그램 오디오 캡처 소스가 잡을 창을 지정.
 
-    def screenshot(self, width: int = 640) -> bytes | None:
-        name = self.scene_name()
+        capture=True면 영상 소스용으로 캡처 방식까지 고정한다.
+        method: 0 자동, 1 BitBlt, 2 WGC. Chromium 계열은 BitBlt에서
+        검은 화면이 되므로 WGC(2)를 강제한다.
+        priority: 0 클래스, 1 제목, 2 실행파일. 실행파일 우선이면 평소 쓰는
+        같은 브라우저 창을 잡을 수 있어 제목 일치(1)로 고정하고, 제목이
+        바뀌면 서버가 다시 바인딩한다.
+        """
+        settings = {"window": window}
+        if capture:
+            settings.update(method=2, priority=1)
+        self._call("set_input_settings", input_name, settings, True)
+
+    def input_settings(self, name: str) -> dict:
+        return dict(self._call("get_input_settings", name).input_settings or {})
+
+    def video_settings(self) -> dict:
+        r = self._call("get_video_settings")
+        return {"base_width": getattr(r, "base_width", None),
+                "base_height": getattr(r, "base_height", None)}
+
+    def set_scene_item_transform(self, scene: str, item_id: int, transform: dict) -> None:
+        self._call("set_scene_item_transform", scene, item_id, transform)
+
+    def screenshot(self, width: int = 640, name: str | None = None) -> bytes | None:
+        name = name or self.scene_name()
         height = max(8, width * 9 // 16)
         r = self._call("get_source_screenshot", name, "jpg", width, height, 70)
         data = r.image_data
@@ -148,6 +170,9 @@ class FakeObs:
                            {"inputName": "브라우저 소리", "inputKind": "wasapi_process_output_capture"}]
         self.muted: dict[str, bool] = {}
         self.windows: dict[str, str] = {}
+        self.settings: dict[str, dict] = {}
+        self.transforms: dict[tuple, dict] = {}
+        self.shot: bytes | None = None  # 소스 스크린샷 재현용
         self.scene = "테스트"
         self.scene_items_by_scene: dict[str, list[dict]] = {}
         self.start_ignored = False  # start_record가 조용히 무시되는 상황 재현용
@@ -215,8 +240,21 @@ class FakeObs:
     def monitor(self, name):
         return "OBS_MONITORING_TYPE_NONE"
 
-    def set_window(self, input_name: str, window: str) -> None:
+    def set_window(self, input_name: str, window: str, *, capture: bool = False) -> None:
         self.windows[input_name] = window
+        st = self.settings.setdefault(input_name, {})
+        st["window"] = window
+        if capture:
+            st.update(method=2, priority=1)
 
-    def screenshot(self, width: int = 640) -> bytes | None:
-        return None
+    def input_settings(self, name: str) -> dict:
+        return dict(self.settings.get(name, {}))
+
+    def video_settings(self) -> dict:
+        return {"base_width": 1920, "base_height": 1080}
+
+    def set_scene_item_transform(self, scene: str, item_id: int, transform: dict) -> None:
+        self.transforms[(scene, item_id)] = transform
+
+    def screenshot(self, width: int = 640, name: str | None = None) -> bytes | None:
+        return self.shot

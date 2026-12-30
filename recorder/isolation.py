@@ -63,7 +63,15 @@ def find_browser(preferred: str = "") -> str | None:
 
 # 화면 밖 좌표. 최소화/SW_HIDE는 OBS 캡처 프레임을 멈추므로 쓰지 않는다.
 # 창은 보이는 상태(DWM 합성 유지)인 채 모니터 영역 밖에만 둔다.
-OFFSCREEN_POSITION = [-32000, -32000]
+# -32000은 Windows가 최소화된 창에 쓰는 좌표라 DWM/OBS가 빈 프레임으로
+# 취급할 수 있어 쓰지 않는다. 실제 배치는 가상 화면 왼쪽 바깥으로 계산한다.
+OFFSCREEN_POSITION = [-10000, -10000]
+
+
+def offscreen_position(virtual_left: int, virtual_top: int,
+                       width: int, height: int) -> list[int]:
+    """가상 화면(모든 모니터) 왼쪽 바깥 좌표. 최소화 좌표(-32000)는 피한다."""
+    return [virtual_left - max(width, 1) - 100, virtual_top]
 
 
 def effective_position(position: list[int] | None, hide_window: bool) -> list[int] | None:
@@ -182,6 +190,7 @@ class WindowControl:
             "GetWindowTextW": (I, [H, wintypes.LPWSTR, I]),
             "GetClassNameW": (I, [H, wintypes.LPWSTR, I]),
             "GetWindowRect": (B, [H, ctypes.POINTER(wintypes.RECT)]),
+            "GetSystemMetrics": (I, [I]),
             "GetWindowLongPtrW": (ctypes.c_ssize_t, [H, I]),
             "SetWindowLongPtrW": (ctypes.c_ssize_t, [H, I, ctypes.c_ssize_t]),
         }
@@ -261,16 +270,37 @@ class WindowControl:
         GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x00000080, 0x00040000
         ex = u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        x, y = self._offscreen_xy(hwnd)
         # HWND_BOTTOM=1, SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED
-        u.SetWindowPos(hwnd, 1, OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1],
-                       0, 0, 0x0001 | 0x0010 | 0x0020)
+        u.SetWindowPos(hwnd, 1, x, y, 0, 0, 0x0001 | 0x0010 | 0x0020)
         if u.IsIconic(hwnd):
             # --start-minimized로 뜬 창: 화면 밖 좌표를 먼저 잡고 복원해야
             # 복원 위치(저장된 앱 창 위치)로 반짝 뜨지 않는다. 복원이 좌표를
             # 되돌릴 수 있어 한 번 더 화면 밖으로 보낸다.
             u.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
-            u.SetWindowPos(hwnd, 1, OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1],
-                           0, 0, 0x0001 | 0x0010 | 0x0020)
+            x, y = self._offscreen_xy(hwnd)
+            u.SetWindowPos(hwnd, 1, x, y, 0, 0, 0x0001 | 0x0010 | 0x0020)
+
+    def _offscreen_xy(self, hwnd: int) -> tuple[int, int]:
+        u, wt, ct = self.user32, self.wt, self.ct
+        rect = wt.RECT()
+        width = height = 0
+        if u.GetWindowRect(hwnd, ct.byref(rect)):
+            width, height = rect.right - rect.left, rect.bottom - rect.top
+        # SM_XVIRTUALSCREEN=76, SM_YVIRTUALSCREEN=77
+        vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
+        if width > 0 and height > 0:
+            x, y = offscreen_position(vx, vy, width, height)
+            return x, y
+        return OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1]
+
+    def window_rect(self, hwnd: int):
+        if not self.ok:
+            return None
+        rect = self.wt.RECT()
+        if self.user32.GetWindowRect(hwnd, self.ct.byref(rect)):
+            return (rect.left, rect.top, rect.right, rect.bottom)
+        return None
 
     def restore_behind(self, hwnd: int) -> None:
         """최소화된 창을 포커스를 뺏지 않고 맨 뒤에 복원."""

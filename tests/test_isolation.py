@@ -321,3 +321,85 @@ def test_find_video_falls_back_to_video_selector():
     ctl.video_selector = ".player-container"  # 컨테이너를 가리키는 규칙
     ctl._page = type("P", (), {"frames": [Frame()]})()
     assert ctl._find_video() is not None
+
+
+def test_offscreen_position_avoids_minimized_coordinate():
+    from recorder.isolation import offscreen_position
+
+    # -32000은 최소화 좌표라 쓰지 않는다. 가상 화면 왼쪽 바깥으로 보낸다.
+    assert OFFSCREEN_POSITION != [-32000, -32000]
+    assert offscreen_position(0, 0, 1920, 1080) == [-2020, 0]
+    assert offscreen_position(-1920, 0, 1920, 1080) == [-3940, 0]
+
+
+def test_bind_obs_forces_wgc_and_title_priority(env):
+    rec, obs, win = env
+    rec._bind_obs(BrowserWindow(200, 2, "3화", "Chrome_WidgetWin_1", "msedge.exe"))
+    # 영상 소스: WGC(2)+제목 일치(1). BitBlt면 Chromium이 검은 화면이다.
+    assert obs.settings["브라우저"]["method"] == 2
+    assert obs.settings["브라우저"]["priority"] == 1
+    # 오디오 소스는 창만 지정한다.
+    assert "method" not in obs.settings["브라우저 소리"]
+
+
+def _jpeg(color, size=(640, 360)):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def test_frame_is_blank():
+    from recorder.core import frame_is_blank
+
+    assert frame_is_blank(_jpeg((0, 0, 0))) is True
+    assert frame_is_blank(None) is None
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", (640, 360), (10, 10, 40))
+    for x in range(0, 640, 80):
+        for y in range(0, 360, 80):
+            if (x // 80 + y // 80) % 2:
+                img.paste((240, 240, 240), (x, y, x + 80, y + 80))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG")
+    assert frame_is_blank(buf.getvalue()) is False
+
+
+def test_verify_capture_blocks_blank_recording(env):
+    from recorder.library import RecorderError
+
+    rec, obs, win = env
+    obs.shot = _jpeg((0, 0, 0))
+    with pytest.raises(RecorderError, match="빈 화면"):
+        rec._verify_capture()
+
+
+def test_verify_capture_recovers_by_restoring_window(env):
+    rec, obs, win = env
+    rec.cfg.browser.hide_window = True
+    rec.browser = BrowserWindow(200, 2, "3화", "Chrome_WidgetWin_1", "msedge.exe")
+    obs.shot = _jpeg((0, 0, 0))
+    orig_restore = win.restore_behind
+
+    def restore(hwnd):
+        orig_restore(hwnd)
+        obs.shot = _jpeg((200, 30, 30))  # 단색이라도 검정과 다르면... 분산 0이라 빈 화면
+        import io
+
+        from PIL import Image
+
+        img = Image.new("RGB", (640, 360), (20, 20, 60))
+        img.paste((240, 240, 240), (0, 0, 320, 180))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG")
+        obs.shot = buf.getvalue()
+
+    win.restore_behind = restore
+    rec._verify_capture()  # 예외 없이 통과해야 한다
+    assert ("restore", 200) in win.calls
