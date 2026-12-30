@@ -71,8 +71,14 @@ class Adapters:
         return json.loads(self.history.read_text(encoding="utf8")) if self.history.exists() else []
 
     def index(self):
+        recent = []
+        for item in self.recent():
+            # 최근 본 목록도 검색 결과처럼 한글 표시명을 붙인다.
+            heading = (item.get("title") or "").split(" - Episode ")[0]
+            display = reanime.display_title(heading)
+            recent.append({**item, "display": display} if display else item)
         return {"sites": [Spec.model_validate_json(p.read_bytes()) for p in self.root.glob("*.json")],
-                "recent": self.recent()}
+                "recent": recent}
 
     def remember(self, url, title):
         with self.lock:

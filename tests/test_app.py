@@ -240,3 +240,19 @@ def test_reanime_position_and_session(env):
     f = client.get("/api/files").json()[0]
     assert f["source"]["stem"] == "S2 E04 0931"
     assert f["source"]["position"] == 571.83 and f["duration"] == 5
+
+
+def test_shell_is_not_cached(env):
+    *_, client, _ = env
+    for path in ("/", "/app.js", "/style.css", "/sw.js"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers.get("cache-control") == "no-cache", path
+
+
+def test_recent_has_korean_display(env):
+    rec, *_, client, _ = env
+    rec.sites.remember("https://reanime.cz/watch/x?ep=5",
+                       "Bleach: Thousand-Year Blood War - The Calamity - Episode 5 | Re:ANIME")
+    recent = client.get("/api/sites").json()["recent"]
+    assert recent[0]["display"] == "블리치 천년혈전 편: 화진담 (4부)"

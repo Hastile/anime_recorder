@@ -98,6 +98,15 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
         stop_event.set()
 
     app = FastAPI(title="Anime Recorder", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def no_cache_shell(request, call_next):
+        # 폰 브라우저·서비스워커가 옛 app.js를 붙잡으면 서버를 고쳐도
+        # 화면이 안 바뀐다. 앱 껍데기는 매번 재검증하게 한다.
+        response = await call_next(request)
+        if request.method == "GET" and not request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
     token = rec.cfg.server.token
 
     def valid(given):
