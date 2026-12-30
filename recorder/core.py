@@ -171,6 +171,7 @@ class Recorder:
             "stream": self.stream.status(),
             "recordings_dir": self.cfg.recording.recordings_dir or rec_dir,
             "starting": self.starting,
+            "mode": (active.mode if active else ("pc" if (player or {}).get("found") else "phone-ready")),
             "session": active.__dict__.copy() if active else None,
             "player": player,
             "controllable": getattr(self.player, "controllable", False),
@@ -215,9 +216,11 @@ class Recorder:
     # ---- 녹화 -------------------------------------------------------
     def start(self, url: str = "", title: str = "", start_at: float | None = None,
               stop_on_end: bool = True, live: bool = False, current: bool = False,
-              scene_note: str = "", prefix: str | None = None, expected_episode: str = "") -> Session:
+              scene_note: str = "", prefix: str | None = None, expected_episode: str = "",
+              lead_seconds: float = 3.0, origin: str = "") -> Session:
         """live: 폰에서 지금 재생 중인 위치를 보낸 경우. PC 준비에 걸린 시간만큼 앞으로 맞춘다."""
         requested = time.monotonic()
+        phone_position = start_at if live else None
         with self._lock:
             status = self.obs.status()
             if self.starting or self.active_id or status.recording:
@@ -265,8 +268,16 @@ class Recorder:
                 playing = True
             elif url:
                 playing = self._prepare(url, start_at)
-                if not title:
-                    st = self.player.state() or {}
+                st = self.player.state() or {}
+                # 메타데이터는 PC 페이지에서 읽어 자동 파일명을 유지한다.
+                source = reanime.metadata(url, st.get("title"))
+                if source:
+                    source["duration"] = st.get("duration")
+                    proposed = reanime.filename(
+                        source, max(0.0, (start_at or 0) - (lead_seconds if live else 0)),
+                        scene_note, prefix)
+                    title = proposed
+                elif not title:
                     title = st.get("title") or ""
             if url and hasattr(self.player, "audio"):
                 bindings = self._bindings([])["bindings"]
@@ -283,13 +294,20 @@ class Recorder:
                 # 녹화가 시작된 다음 재생해야 앞부분이 잘리지 않는다
                 try:
                     if live and start_at is not None:
-                        # 폰은 그동안 계속 재생됐으므로 그만큼 앞으로
-                        self.player.seek(to=start_at + (time.monotonic() - requested))
+                        # 폰은 계속 재생 중. 준비 시간만큼 앞으로 가되,
+                        # 장면 앞부분을 놓치지 않게 lead_seconds만큼 뒤에서 시작한다.
+                        effective = max(0.0, start_at + (time.monotonic() - requested)
+                                        - max(0.0, lead_seconds))
+                        self.player.seek(to=effective)
+                        start_at = effective
                     self.player.play()
                 except Exception as e:  # noqa: BLE001
                     self.event(f"재생 시작 실패: {e}", "error")
             with self._lock:
-                s = self.sessions.create(title=title, url=url, start_at=start_at, source=source)
+                s = self.sessions.create(title=title, url=url, start_at=start_at, source=source,
+                                     mode="phone" if (live or origin == "phone") else "pc",
+                                     phone_position=phone_position,
+                                     lead_seconds=max(0.0, lead_seconds) if live else 0.0)
                 self.active_id, self._active_since = s.id, time.monotonic()
                 self.stop_on_end = bool(stop_on_end and playing)
             self.event(f"녹화 시작: {s.title}")

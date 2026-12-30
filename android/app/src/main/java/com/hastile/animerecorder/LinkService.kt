@@ -253,10 +253,12 @@ class LinkService : AccessibilityService() {
             .put("start_at", pos ?: JSONObject.NULL)
             .put("stop_on_end", true)
             .put("live", pos != null && media?.playing == true)
+            .put("source", "phone")
+            .put("lead_seconds", 3.0)
 
         busy = true
         renderBubble()
-        toast(if (pos != null) "PC에서 ${fmtTime(pos.toLong())}부터 녹화 준비 중…" else "PC에서 녹화 준비 중…")
+        toast(if (pos != null) "폰은 그대로 보세요. PC가 3초 앞에서부터 녹화 준비 중…" else "PC에서 녹화 준비 중…")
         scope.launch {
             try {
                 val r = Remote.resolve(this@LinkService, host) ?: throw ApiException(0, "PC에 연결할 수 없습니다")
@@ -399,8 +401,13 @@ class LinkService : AccessibilityService() {
     private fun updatePanel() {
         val p = panel ?: return
         p.findViewWithTag<TextView>("info")?.text = buildString {
-            append("PC 녹화 ").append(fmtTime(durationMs / 1000))
-            pcTime?.let { append(" · 영상 ").append(fmtTime(it.toLong())) }
+            append("폰 시청 · PC 녹화 ").append(fmtTime(durationMs / 1000))
+            pcTime?.let { append(" · PC 영상 ").append(fmtTime(it.toLong())) }
+            val phonePos = MediaLink.find(this@LinkService, syncPkg)?.positionSec()
+            if (phonePos != null && pcTime != null) {
+                val diff = phonePos - pcTime!!
+                append(" · 동기차 ").append(String.format("%+.1f초", diff))
+            }
         }
         p.findViewWithTag<TextView>("pause")?.text = if (pcPaused) "▶ 같이 재생" else "❚❚ 같이 일시정지"
     }

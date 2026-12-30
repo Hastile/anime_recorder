@@ -33,6 +33,8 @@ class StartReq(BaseModel):
     prefix: str | None = None
     expected_episode: str = ""
     live: bool = False  # 폰에서 지금 재생 중인 위치 (PC 준비 시간만큼 보정)
+    source: str = ""  # phone=폰 앱 ● REC, pc=웹 리모컨 REC. 모드 판정은 이걸 우선한다
+    lead_seconds: float = 3.0  # 폰 위치보다 이만큼 앞에서 PC 녹화 시작
 
 
 class CaptionTrackReq(BaseModel):
@@ -212,7 +214,8 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     @app.post("/api/record/start", dependencies=dep)
     def start(req: StartReq):
         s = rec.start(req.url.strip(), req.title.strip(), parse_time(req.start_at), req.stop_on_end, req.live,
-                      req.current, req.scene_note, req.prefix, req.expected_episode)
+                      req.current, req.scene_note, req.prefix, req.expected_episode, req.lead_seconds,
+                      origin=req.source.strip().lower())
         return asdict(s)
 
     @app.post("/api/record/stop", dependencies=dep)
