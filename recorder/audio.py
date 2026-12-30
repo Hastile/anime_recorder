@@ -145,10 +145,11 @@ class Audio:
             self.error = f"출력 경로 확인 실패로 브라우저 종료: {exc}"
             raise RecorderError(self.error) from exc
 
-    def open_stream(self, callback):
+    def open_stream(self, callback, block_frames=FRAMES):
         import sounddevice as sd
 
-        return sd.RawInputStream(device=cable_input(self.cfg), samplerate=RATE, blocksize=FRAMES,
+        return sd.RawInputStream(device=cable_input(self.cfg), samplerate=RATE,
+                                 blocksize=max(48, int(block_frames)),
                                  channels=2, dtype="int16", latency="low", callback=callback)
 
     async def serve(self, ws, authorized):

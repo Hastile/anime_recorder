@@ -145,12 +145,15 @@
         if (pc !== peer || document.hidden || !frameSeen) return;
         try {
           const stats = await peer.getStats();
-          let rtt = null, jitter = null;
+          let rtt = null, jitter = null, audioBuffer = null;
           stats.forEach((r) => {
             if (r.type === "candidate-pair" && r.state === "succeeded" && r.currentRoundTripTime != null)
               rtt = Math.round(r.currentRoundTripTime * 1000);
             if (r.type === "inbound-rtp" && r.kind === "audio" && r.jitter != null)
               jitter = Math.round(r.jitter * 1000);
+            if (r.type === "inbound-rtp" && r.kind === "audio" &&
+                r.jitterBufferDelay != null && r.jitterBufferEmittedCount)
+              audioBuffer = Math.round(r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000);
             // 자막 오버레이를 영상 지연만큼 늦춰 동기를 맞추는 데 쓴다.
             if (r.type === "inbound-rtp" && r.kind === "video" &&
                 r.jitterBufferDelay != null && r.jitterBufferEmittedCount)
@@ -159,7 +162,8 @@
                 (rtt != null ? Math.round(rtt / 2) : 0);
           });
           if (rtt != null) message("스트림 · 왕복 " + rtt + " ms" +
-            (jitter != null ? " · 지터 " + jitter + " ms" : ""));
+            (jitter != null ? " · 지터 " + jitter + " ms" : "") +
+            (audioBuffer != null ? " · 소리버퍼 " + audioBuffer + " ms" : ""));
         } catch { /* 통계 실패는 무시 */ }
       }, 2000);
     } catch (e) {

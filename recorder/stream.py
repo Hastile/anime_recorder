@@ -201,8 +201,9 @@ def _make_track(kind: str, manager: "StreamManager", recv):
     class Track(MediaStreamTrack):
         def __init__(self):
             super().__init__()
-            # 영상은 최신 프레임만 남긴다. 큐에 쌓이면 그만큼 지연이 된다.
-            self._inner = _Track(manager, maxsize=1 if kind == 'video' else 3)
+            # 영상은 최신 프레임만, 소리는 10ms 블록 2개(20ms)만 남긴다.
+            # 큐에 쌓이면 그만큼 지연이 그대로 굳는다.
+            self._inner = _Track(manager, maxsize=1 if kind == 'video' else 2)
 
         async def recv(self):
             return await recv(self._inner)
@@ -246,9 +247,26 @@ class StreamManager:
         return self._origin
 
     # ---- 프레임 변환 ----------------------------------------------------
+    def _decode_video(self, jpeg: bytes):
+        """JPEG 디코딩+크롭+리포맷. 이벤트 루프에서 돌리면 프레임마다
+        수십 ms씩 루프가 막혀 오디오 콜백과 송신이 그만큼 늦어진다.
+        반드시 스레드에서 호출할 것."""
+        import av
+
+        container = av.open(io.BytesIO(jpeg))
+        frame = next(container.decode(video=0))
+        if getattr(self.cfg, "crop_video", True):
+            box = crop_box(self._video_rect, frame.width, frame.height)
+            if box:
+                frame.crop_left, frame.crop_top, frame.crop_right, frame.crop_bottom = box
+                frame.apply_cropping()
+        if (frame.width, frame.height) != (_even(self.cfg.width), _even(self.cfg.height)):
+            frame = frame.reformat(width=_even(self.cfg.width), height=_even(self.cfg.height),
+                                   format="yuv420p")
+        return frame
+
     async def _recv_video(self, inner: _Track):
         from aiortc.mediastreams import MediaStreamError
-        import av
 
         last = None
         while True:
@@ -263,19 +281,10 @@ class StreamManager:
             jpeg, ts = item
             last = jpeg
             try:
-                container = av.open(io.BytesIO(jpeg))
-                frame = next(container.decode(video=0))
+                frame = await asyncio.to_thread(self._decode_video, jpeg)
             except Exception:
                 self.drops += 1
                 continue
-            if getattr(self.cfg, "crop_video", True):
-                box = crop_box(self._video_rect, frame.width, frame.height)
-                if box:
-                    frame.crop_left, frame.crop_top, frame.crop_right, frame.crop_bottom = box
-                    frame.apply_cropping()
-            if (frame.width, frame.height) != (_even(self.cfg.width), _even(self.cfg.height)):
-                frame = frame.reformat(width=_even(self.cfg.width), height=_even(self.cfg.height),
-                                       format="yuv420p")
             frame.pts = pts_for(ts, self._origin_ts(), VIDEO_CLOCK)
             frame.time_base = Fraction(1, VIDEO_CLOCK)
             self.frames += 1
@@ -292,6 +301,12 @@ class StreamManager:
             pcm, ts = item
             if self.audio.checking or not self.audio.ready:
                 continue  # 경로 재확인 중에는 소리를 내보내지 않는다
+            # 밀린 청크를 끝까지 재생하면 지연이 굳는다. 오래된 건 버리고
+            # 최신 청크부터 이어 붙인다(짧은 끊김 < 계속 늦는 소리).
+            max_age = getattr(self.cfg, "audio_max_age_ms", 150) / 1000
+            if max_age > 0 and time.monotonic() - ts > max_age:
+                self.drops += 1
+                continue
             frame = av.AudioFrame(format="s16", layout="stereo", samples=len(pcm) // 4)
             frame.planes[0].update(pcm)
             frame.sample_rate = AUDIO_RATE
@@ -360,9 +375,13 @@ class StreamManager:
                             continue
                         last_sent = now
                         jpeg = base64.b64decode(params["data"])
-                        # metadata.timestamp는 epoch 초. 오디오와 같은 단조 시계로 맞추려면
-                        # 수신 시각을 쓰는 편이 안전하다(로컬 전송이라 지연이 작다).
-                        item = (jpeg, time.monotonic())
+                        # metadata.timestamp는 프레임 캡처 epoch 초. 수신 시각을
+                        # 그대로 pts로 쓰면 렌더+JPEG 전송 시간만큼 영상이
+                        # 미래로 찍혀 폰이 소리를 영상에 맞춰 늦춘다.
+                        # 캡처 나이만큼 되돌려 실제 캡처 시각에 가깝게 찍는다.
+                        age = time.time() - float(params.get("metadata", {}).get("timestamp") or 0)
+                        age = min(max(age, 0.0), 0.5) if age < 5 else 0.0
+                        item = (jpeg, time.monotonic() - age)
                         for track in list(self.video_tracks):
                             track._inner.push(item)
             except asyncio.CancelledError:
@@ -382,15 +401,22 @@ class StreamManager:
         if self._audio_stream is not None:
             return
 
+        block_ms = min(max(getattr(self.cfg, "audio_block_ms", 10), 5), 20)
+        block_frames = AUDIO_RATE * block_ms // 1000
+
         def push(data: bytes) -> None:
-            item = (data, time.monotonic())
+            # 콜백 시각은 블록 끝이다. pts는 블록 시작이어야 영상과 맞는다.
+            item = (data, time.monotonic() - block_ms / 1000)
             for track in list(self.audio_tracks):
                 track._inner.push(item)
 
         def callback(data, frames, timing, status):
             loop.call_soon_threadsafe(push, bytes(data))
 
-        stream = self.audio.open_stream(callback)
+        try:
+            stream = self.audio.open_stream(callback, block_frames=block_frames)
+        except TypeError:  # 옛 시그니처의 테스트 더블
+            stream = self.audio.open_stream(callback)
         stream.__enter__()  # 실패하면 _audio_stream에 남기지 않는다
         self._audio_stream = stream
 

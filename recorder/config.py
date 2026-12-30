@@ -80,6 +80,13 @@ class StreamConfig:
     fps: int = 24  # 이보다 자주 오는 프레임은 버린다 (최신 프레임만 유지)
     bitrate_kbps: int = 1200  # 영상 송신 상한. 넘치면 화질부터 낮춘다
     crop_video: bool = True  # 페이지 전체가 아니라 <video> 영역만 잘라 보낸다
+    # 소리 지연 우선 기본값. 캡처 블록을 10ms로 줄이면 큐에 쌓이는
+    # 최대치가 60ms(20ms×3)에서 20ms(10ms×2)로 준다. Opus 패킷은
+    # aiortc가 20ms로 묶으므로 그 아래로는 못 줄인다.
+    audio_block_ms: int = 10
+    # 이보다 오래된 오디오 청크는 버리고 최신부터 보낸다. 밀린 소리를
+    # 끝까지 재생하면 지연이 그대로 굳는다. 0이면 버리지 않는다.
+    audio_max_age_ms: int = 150
 
 
 @dataclass

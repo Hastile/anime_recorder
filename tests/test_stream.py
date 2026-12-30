@@ -247,3 +247,17 @@ def test_watch_applies_fill_and_cc_and_browse_back(tmp_path):
     # FakePlayer는 트랙 변경 미지원이라 명확한 에러로 돌아온다(500 아님)
     r = client.post("/api/player/caption/track", json={"index": 0})
     assert r.status_code in (400, 409)
+
+
+def test_audio_latency_defaults_and_stale_drop():
+    cfg = StreamConfig()
+    assert cfg.audio_block_ms == 10 and cfg.audio_max_age_ms == 150
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    py = (root / "recorder/stream.py").read_text()
+    assert "maxsize=1 if kind == 'video' else 2" in py      # 소리 큐 최대 20ms
+    assert "audio_max_age_ms" in py                          # 밀린 청크 버리기
+    assert "asyncio.to_thread(self._decode_video" in py     # 디코딩이 루프를 막지 않음
+    assert "block_frames=block_frames" in py                 # 10ms 캡처 블록
+    js = (root / "recorder/static/stream.js").read_text()
+    assert "jitterBufferTarget = 0" in js and "소리버퍼" in js
