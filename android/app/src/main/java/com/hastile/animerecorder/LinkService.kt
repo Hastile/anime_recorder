@@ -295,7 +295,8 @@ class LinkService : AccessibilityService() {
                     val obs = st.optJSONObject("obs")
                     val nowRecording = obs?.optBoolean("recording") == true || st.optBoolean("starting")
                     if (!nowRecording) {
-                        onRecordingEnded()
+                        val reason = st.optString("last_error").takeIf { it.isNotBlank() }
+                        onRecordingEnded(reason)
                         return@launch
                     }
                     pcPaused = obs?.optBoolean("paused") == true
@@ -317,8 +318,8 @@ class LinkService : AccessibilityService() {
         }
     }
 
-    private fun onRecordingEnded() {
-        if (recording) toast("녹화를 저장했습니다")
+    private fun onRecordingEnded(reason: String? = null) {
+        if (recording) toast(reason ?: "녹화를 저장했습니다")
         recording = false
         pcPaused = false
         syncPkg = null

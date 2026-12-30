@@ -28,6 +28,8 @@ class ObsConfig:
     # 녹화 전용 브라우저 창을 자동으로 연결할 OBS 소스 이름 (비우면 건드리지 않음)
     video_source: str = ""  # 윈도우 캡처
     audio_source: str = ""  # 응용 프로그램 오디오 캡처
+    # 녹화 전용 장면 이름 (비우면 현재 장면 사용, 소스가 있는 장면을 자동 탐색)
+    scene: str = ""
 
 
 @dataclass

@@ -249,8 +249,9 @@ function renderStatus() {
   }
   const warnings = isolation.filter(x => x.level==="warn");
   const streamError = state.stream?.error;
-  $("#warning").hidden = !(a.error || streamError || warnings.length);
-  text("#warning", a.error || streamError ||
+  const lastError = !obs.recording && state.last_error;
+  $("#warning").hidden = !(lastError || a.error || streamError || warnings.length);
+  text("#warning", lastError || a.error || streamError ||
     ("상태 점검 · 확인 필요 "+warnings.length+"건 ›"));
   const lines = [
     "OBS  " + (obs.error || (obs.recording ? (obs.paused ? "일시정지":"녹화 중") : "대기")),

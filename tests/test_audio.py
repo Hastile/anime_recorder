@@ -164,7 +164,7 @@ def test_obs_requires_matching_sources(env, monkeypatch):
     rec.audio.ready = True
     rec.player.open("https://site.example/episode/1")
     rec.obs.items[0]["sceneItemEnabled"] = False
-    with pytest.raises(RecorderError, match="활성화"):
+    with pytest.raises(RecorderError, match="꺼짐"):
         rec.start(current=True)
     assert not rec.obs.recording
     rec.obs.items[0]["sceneItemEnabled"] = True

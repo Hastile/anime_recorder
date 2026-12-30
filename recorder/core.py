@@ -115,6 +115,7 @@ class Recorder:
         self._active_since = 0.0
         self.stop_on_end = False
         self.starting = False
+        self.last_error: str | None = None
         self.events: deque[dict] = deque(maxlen=40)
 
     # ---- 이벤트 로그 -------------------------------------------------
@@ -171,6 +172,7 @@ class Recorder:
             "stream": self.stream.status(),
             "recordings_dir": self.cfg.recording.recordings_dir or rec_dir,
             "starting": self.starting,
+            "last_error": self.last_error,
             "mode": (active.mode if active else ("pc" if (player or {}).get("found") else "phone-ready")),
             "session": active.__dict__.copy() if active else None,
             "player": player,
@@ -190,6 +192,12 @@ class Recorder:
             browser = self.browser
             current = next((w for w in self.win.find_windows({browser.pid})
                             if w.hwnd == browser.hwnd), None) if browser else None
+            if current is None:
+                # 서버 재시작 등으로 self.browser가 비었거나 낡았으면 전용 창을 다시 찾는다
+                wins = self._browser_windows()
+                current = wins[0] if wins else None
+                if current:
+                    self.browser = current
             for role, name, kinds in (("video", self.cfg.obs.video_source, WINDOW_KINDS),
                                       ("audio", self.cfg.obs.audio_source, APP_AUDIO_KINDS)):
                 enabled = any(i.get("sourceName") == name and i.get("sceneItemEnabled")
@@ -200,7 +208,8 @@ class Recorder:
                     report.append(dict(level="warn", msg=f"현재 장면에서 {name or role} 소스가 비활성 또는 누락됨"))
                     continue
                 window = self.obs.window(name)
-                binding.update(window=window, bound=bool(current and window == current.obs_value))
+                binding.update(window=window,
+                               bound=bool(current and self._window_matches(window, current)))
                 if not binding["bound"]:
                     report.append(dict(level="warn", msg=f"{name} 전용 창 연결 미확인"))
                 if role == "audio":
@@ -279,17 +288,45 @@ class Recorder:
                     title = proposed
                 elif not title:
                     title = st.get("title") or ""
+            self._ensure_scene()
             if url and hasattr(self.player, "audio"):
                 bindings = self._bindings([])["bindings"]
+                if not all(bindings.get(k, {}).get("bound") for k in ("audio", "video")):
+                    # 제목 변경/서버 재시작으로 연결이 풀렸으면 창을 다시 찾아 재바인딩
+                    if self._recover_binding():
+                        bindings = self._bindings([])["bindings"]
                 audio = bindings.get("audio", {})
-                if not self.audio.ready or not all(bindings.get(k, {}).get("bound") for k in ("audio", "video")):
-                    raise RecorderError("현재 씬의 녹화 창과 녹화 창 소리 활성화 및 연결을 확인하세요")
+                problems = []
+                if not self.audio.ready:
+                    problems.append("PC 무음 오디오 경로 미확인" + (f"({self.audio.error})" if self.audio.error else ""))
+                for role, label in (("video", "녹화 창"), ("audio", "녹화 창 소리")):
+                    b = bindings.get(role, {})
+                    if not b.get("enabled"):
+                        problems.append(f"{label} 소스가 현재 장면에 없거나 꺼짐")
+                    elif not b.get("bound"):
+                        problems.append(f"{label} 소스가 전용 창에 연결 안 됨")
+                if problems:
+                    raise RecorderError("OBS 녹화 준비 실패: " + ", ".join(problems)
+                                        + f" (장면: {self._scene_label()})")
                 if audio.get("muted", True) or audio.get("monitoring") != "OBS_MONITORING_TYPE_NONE":
                     raise RecorderError("OBS 앱 오디오 음소거 해제와 모니터링 끄기를 확인하세요")
             try:
                 self.obs.start()
             except ObsError as e:
-                raise RecorderError(str(e))
+                raise RecorderError(f"OBS 녹화 시작 명령 실패: {e} (장면: {self._scene_label()})")
+            # start_record가 성공 응답이어도 출력이 안 켜지는 경우가 있다
+            # (인코더/저장 경로 오류 등). 실제 녹화 상태를 확인해야
+            # 폰에 "녹화 중"이라고 거짓말하지 않는다.
+            for _ in range(12):
+                if self.obs.status().recording:
+                    break
+                self._sleep(0.25)
+            else:
+                st = self.obs.status()
+                raise RecorderError(
+                    "OBS 녹화 시작 명령 후에도 녹화 상태가 아닙니다"
+                    + (f": {st.error}" if st.error else "")
+                    + f" (장면: {self._scene_label()}) OBS 녹화 설정(인코더/저장 폴더)을 확인하세요")
             if playing:
                 # 녹화가 시작된 다음 재생해야 앞부분이 잘리지 않는다
                 try:
@@ -310,12 +347,17 @@ class Recorder:
                                      lead_seconds=max(0.0, lead_seconds) if live else 0.0)
                 self.active_id, self._active_since = s.id, time.monotonic()
                 self.stop_on_end = bool(stop_on_end and playing)
+            self.last_error = None
             self.event(f"녹화 시작: {s.title}")
             return s
-        except RecorderError:
+        except RecorderError as e:
+            self.last_error = str(e)
+            self.event(f"녹화 시작 실패: {e}", "error")
             raise
         except Exception as exc:
-            raise RecorderError(f"녹화 준비 실패: {exc}") from exc
+            self.last_error = f"녹화 준비 실패: {exc}"
+            self.event(self.last_error, "error")
+            raise RecorderError(self.last_error) from exc
         finally:
             self.starting = False
 
@@ -430,6 +472,11 @@ class Recorder:
             found = next((w for w in self._browser_windows() if w.hwnd not in before), None)
             if not found and self.browser:
                 found = next((w for w in self._browser_windows() if w.hwnd == self.browser.hwnd), None)
+            if not found and not self.browser:
+                # 서버 재시작 후처럼 전용 창이 이미 떠 있으면 새 창이 안 생긴다.
+                # 전용 프로필 창 중 가장 큰 것을 그대로 쓴다.
+                wins = self._browser_windows()
+                found = wins[0] if wins else None
             if found:
                 break
             self._sleep(0.5)
@@ -622,6 +669,65 @@ class Recorder:
     def _browser_windows(self) -> list[BrowserWindow]:
         return self.win.find_windows(self._pid_finder())
 
+    def _scene_label(self) -> str:
+        try:
+            return self.obs.scene_name() or "미확인"
+        except Exception:  # noqa: BLE001
+            return "미확인"
+
+    def _ensure_scene(self) -> None:
+        """녹화 전용 장면으로 맞춘다. 다른 장면에 있으면 소스가 있는 장면을 찾아 전환."""
+        try:
+            current = self.obs.scene_name()
+            wanted = self.cfg.obs.scene.strip()
+            if wanted:
+                if current != wanted:
+                    self.obs.set_scene(wanted)
+                    self.event(f"OBS 장면 전환: {current} → {wanted}")
+                return
+            names = [n for n in (self.cfg.obs.video_source, self.cfg.obs.audio_source) if n]
+            if not names:
+                return
+            def has_sources(scene):
+                items = self.obs.scene_items(scene)
+                return all(any(i.get("sourceName") == n and i.get("sceneItemEnabled")
+                               for i in items) for n in names)
+            if has_sources(current):
+                return
+            for scene in self.obs.scenes():
+                if scene != current and has_sources(scene):
+                    self.obs.set_scene(scene)
+                    self.event(f"OBS 장면 전환: {current} → {scene} (녹화 소스가 있는 장면)")
+                    return
+        except ObsError as e:
+            self.event(f"OBS 장면 확인 실패: {e}", "error")
+
+    @staticmethod
+    def _window_matches(obs_value, current: BrowserWindow) -> bool:
+        """OBS에 저장된 창 값과 현재 창이 같은 창인지. 제목은 재생 중에도 바뀐다."""
+        if not obs_value:
+            return False
+        if obs_value == current.obs_value:
+            return True
+        # 제목:클래스:실행파일 에서 클래스/실행파일이 같으면 같은 전용 창으로 본다
+        parts = str(obs_value).rsplit(":", 2)
+        return len(parts) == 3 and parts[1] == current.cls and parts[2] == current.exe
+
+    def _recover_binding(self) -> bool:
+        """전용 창을 다시 찾아 OBS 소스에 재연결한다. 성공하면 True."""
+        wins = self._browser_windows()
+        if not wins:
+            self.event("전용 브라우저 창을 찾지 못했습니다 (프로필 프로세스 미감지)", "error")
+            return False
+        w = wins[0]
+        if self.win.is_minimized(w.hwnd):
+            self.win.restore_behind(w.hwnd)
+        if self.cfg.browser.hide_window:
+            self.win.hide_offscreen(w.hwnd)
+        self.browser = w
+        self._bind_obs(w)
+        return True
+
     def _bind_obs(self, w: BrowserWindow) -> None:
         bound = False
         for name in (self.cfg.obs.video_source, self.cfg.obs.audio_source):
@@ -692,6 +798,12 @@ class Recorder:
                     self.stop(note="오디오 경로 문제로 녹화를 멈췄습니다")
                     return
         self._guard_browser()
+        if self.browser and self.win.ok:
+            cur = next((w for w in self._browser_windows()
+                        if w.hwnd == self.browser.hwnd), None)
+            if cur and cur.obs_value != self.browser.obs_value:
+                self.browser = cur
+                self._bind_obs(cur)  # 제목이 바뀌면 OBS 창 캡처가 풀릴 수 있다
         if not self.active_id:
             return
         if self.stop_on_end:

@@ -286,3 +286,44 @@ def test_pc_source_mode(env):
     s = client.post("/api/record/start", json={
         "url": "https://ex.com", "start_at": 120, "source": "pc"}).json()
     assert s["mode"] == "pc"
+
+
+def test_start_ignored_by_obs_is_reported(env):
+    rec, obs, player, client, _ = env
+    obs.start_ignored = True  # start_record 성공 응답인데 출력이 안 켜지는 상황
+    r = client.post("/api/record/start", json={"url": "https://ex.com", "source": "phone"})
+    assert r.status_code >= 400 and "녹화 상태가 아닙니다" in r.json()["detail"]
+    assert rec.active_id is None and not obs.recording
+    st = client.get("/api/status").json()
+    assert "녹화 상태가 아닙니다" in st["last_error"]
+    assert any("녹화 시작 실패" in e["msg"] for e in st["events"])
+
+
+def test_scene_auto_switch_to_recording_scene(env):
+    rec, obs, player, client, _ = env
+    rec.cfg.obs.video_source = "녹화 창"
+    rec.cfg.obs.audio_source = "녹화 창 소리"
+    obs.scene = "제목 없음"
+    obs.scene_items_by_scene = {
+        "제목 없음": [{"sourceName": "화면 캡처", "inputKind": "monitor_capture",
+                       "sceneItemEnabled": True}],
+        "Anime Recorder": [
+            {"sourceName": "녹화 창", "inputKind": "window_capture", "sceneItemEnabled": True},
+            {"sourceName": "녹화 창 소리", "inputKind": "wasapi_process_output_capture",
+             "sceneItemEnabled": True}],
+    }
+    r = client.post("/api/record/start", json={})
+    assert r.status_code == 200, r.text
+    assert obs.scene == "Anime Recorder" and obs.recording
+
+
+def test_binding_failure_names_the_problem(env):
+    rec, obs, player, client, _ = env
+    rec.cfg.obs.video_source = "녹화 창"
+    rec.cfg.obs.audio_source = "녹화 창 소리"
+    player.audio = object()  # 실제 플레이어처럼 오디오 경로 검사 대상
+    r = client.post("/api/record/start", json={"url": "https://ex.com", "source": "phone"})
+    assert r.status_code >= 400
+    detail = r.json()["detail"]
+    assert "OBS 녹화 준비 실패" in detail and "장면:" in detail
+    assert not obs.recording and rec.last_error == detail

@@ -198,3 +198,28 @@ def test_browser_launch_offscreen_but_mixer_visible(tmp_path):
     args = ctl._pw.chromium.launch_persistent_context.call_args[1]["args"]
     assert not any(a.startswith("--window-position=") for a in args)
     assert "--start-minimized" not in args
+
+
+def test_existing_window_reused_after_restart(env):
+    rec, obs, win = env
+    rec.player.on_open = None  # 전용 창이 이미 떠 있어 새 창이 안 생기는 상황
+    rec.browser = None
+    rec.start(url="https://example.com/ep3")
+    assert rec.browser.hwnd == 50
+    assert obs.windows["브라우저"].startswith("이전 녹화 창")
+
+
+def test_title_change_rebinds_on_tick(env):
+    rec, obs, win = env
+    rec.start(url="https://x")
+    win.windows[1] = BrowserWindow(200, 2, "4화 - 스트리밍", "Chrome_WidgetWin_1", "chrome.exe")
+    rec.tick()
+    assert obs.windows["브라우저"].startswith("4화")
+
+
+def test_binding_tolerates_title_change(env):
+    rec, obs, win = env
+    rec.start(url="https://x")
+    win.windows[1] = BrowserWindow(200, 2, "제목 바뀜", "Chrome_WidgetWin_1", "chrome.exe")
+    st = rec.status()
+    assert st["obs"]["bindings"]["video"]["bound"] is True

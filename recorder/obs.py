@@ -95,8 +95,15 @@ class ObsController:
         scene = self._call("get_current_program_scene")
         return getattr(scene, "scene_name", None) or scene.current_program_scene_name
 
-    def scene_items(self) -> list[dict]:
-        return list(self._call("get_scene_item_list", self.scene_name()).scene_items)
+    def scenes(self) -> list[str]:
+        r = self._call("get_scene_list")
+        return [x.get("sceneName") for x in getattr(r, "scenes", []) if x.get("sceneName")]
+
+    def set_scene(self, name: str) -> None:
+        self._call("set_current_program_scene", name)
+
+    def scene_items(self, scene: str | None = None) -> list[dict]:
+        return list(self._call("get_scene_item_list", scene or self.scene_name()).scene_items)
 
     def inputs(self) -> list[dict]:
         return list(self._call("get_input_list").inputs)
@@ -141,6 +148,9 @@ class FakeObs:
                            {"inputName": "브라우저 소리", "inputKind": "wasapi_process_output_capture"}]
         self.muted: dict[str, bool] = {}
         self.windows: dict[str, str] = {}
+        self.scene = "테스트"
+        self.scene_items_by_scene: dict[str, list[dict]] = {}
+        self.start_ignored = False  # start_record가 조용히 무시되는 상황 재현용
 
     def _elapsed(self) -> float:
         if not self.recording:
@@ -160,6 +170,8 @@ class FakeObs:
     def start(self) -> None:
         if self.recording:
             raise ObsError("이미 녹화 중입니다")
+        if self.start_ignored:
+            return
         self.recording, self.paused = True, False
         self._started, self._paused_total = self.clock(), 0.0
 
@@ -179,8 +191,14 @@ class FakeObs:
     def record_directory(self) -> str | None:
         return self.record_dir
 
-    def scene_items(self) -> list[dict]:
-        return self.items
+    def scenes(self) -> list[str]:
+        return list(self.scene_items_by_scene) or [self.scene]
+
+    def set_scene(self, name: str) -> None:
+        self.scene = name
+
+    def scene_items(self, scene: str | None = None) -> list[dict]:
+        return self.scene_items_by_scene.get(scene or self.scene, self.items)
 
     def inputs(self) -> list[dict]:
         return self.input_list
@@ -189,7 +207,7 @@ class FakeObs:
         return self.muted.get(name, False)
 
     def scene_name(self):
-        return "테스트"
+        return self.scene
 
     def window(self, name):
         return self.windows.get(name)
