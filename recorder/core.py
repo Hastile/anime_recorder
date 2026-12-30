@@ -111,6 +111,7 @@ class Recorder:
         self.files = Library(self)
         self.sites = Adapters(cfg.data_dir)
         self.browser: BrowserWindow | None = None
+        self._window_missing = 0
         self._isolation: tuple[float, list[dict]] = (0.0, [])
         self._lock = threading.RLock()
         self.active_id: str | None = None
@@ -525,7 +526,9 @@ class Recorder:
                 except Exception as e:  # noqa: BLE001
                     self.event(f"영상 조작 실패: {e}", "error")
             else:
-                self.event("페이지에서 영상을 찾지 못해 화면 그대로 녹화합니다", "error")
+                diag = getattr(self.player, "video_diag", "")
+                self.event("페이지에서 영상을 찾지 못해 화면 그대로 녹화합니다"
+                           + (f" ({diag})" if diag else ""), "error")
         else:
             self._sleep(b.wait_seconds)
 
@@ -625,8 +628,10 @@ class Recorder:
         self.sessions.save(s)
         self.event(f"{note}: {Path(s.output_path).name if s.output_path else '파일 경로 미확인'}")
         if self.cfg.browser.close_on_stop and (self.browser or s.url):
-            self.player.close()
+            # 창을 닫는 동안 백그라운드 guard가 "창이 닫혔습니다"로
+            # 오탐하지 않게, 먼저 참조를 비우고 닫는다.
             self.browser = None
+            self.player.close()
         if output_path and self.cfg.recording.rename_to_title and s.title:
             threading.Thread(target=self._rename_file_later, args=(s.id,), daemon=True).start()
         return s
@@ -759,15 +764,38 @@ class Recorder:
         self._isolation = (0.0, [])
 
     def _guard_browser(self) -> None:
-        """녹화 중 창이 최소화되면 캡처가 멈추므로 맨 뒤에서 다시 복원한다."""
+        """녹화 중 창이 최소화되면 캡처가 멈추므로 맨 뒤에서 다시 복원한다.
+
+        창이 사라졌을 때: 다른 전용 창이 있으면 그쪽으로 재연결하고,
+        녹화 중이 아니면 조용히 정리한다(종료 시 close_on_stop으로
+        우리가 닫은 창을 에러로 보고하면 안 된다). 녹화 중이면
+        연속 3회 확인한 뒤에야 닫힘으로 판정한다(제목 변경/복원 중
+        일시적 미탐지 오탐 방지).
+        """
         w = self.browser
         if not w:
             return
         if not self.win.exists(w.hwnd):
-            self.browser = None
-            self.audio.ready = False
-            self.event("녹화 창이 닫혔습니다", "error")
-        elif self.win.is_minimized(w.hwnd):
+            wins = [x for x in self._browser_windows() if x.hwnd != w.hwnd]
+            if wins:
+                self._window_missing = 0
+                self.browser = wins[0]
+                self._bind_obs(wins[0])
+                return
+            if not (self.active_id or self.starting):
+                self.browser = None
+                self._window_missing = 0
+                self.audio.ready = False
+                return
+            self._window_missing += 1
+            if self._window_missing >= 3:
+                self.browser = None
+                self._window_missing = 0
+                self.audio.ready = False
+                self.event("녹화 창이 닫혔습니다", "error")
+            return
+        self._window_missing = 0
+        if self.win.is_minimized(w.hwnd):
             self.win.restore_behind(w.hwnd)
             if self.cfg.browser.hide_window:
                 self.win.hide_offscreen(w.hwnd)

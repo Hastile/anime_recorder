@@ -32,7 +32,7 @@ class BrowserError(RuntimeError):
 # 페이지 안에서 가장 큰 <video>를 찾는다
 _FIND_VIDEO = """selector => {
   const vids = [...document.querySelectorAll(selector)];
-  let best = null, bestArea = 0;
+  let best = null, bestArea = -1;
   for (const v of vids) {
     if (v.tagName !== "VIDEO") continue;
     const r = v.getBoundingClientRect();
@@ -190,6 +190,7 @@ class BrowserController:
                  headless: bool = False, hide_window: bool = False, cdp_port: int = 0):
         self.video_selector = "video"
         self.video_timeout = 20
+        self.video_diag = ""
         self.audio = None
         self.executable = executable
         self.profile_dir = Path(profile_dir)
@@ -388,19 +389,28 @@ class BrowserController:
             pass
 
     # ---- 영상 ------------------------------------------------------------
-    def _find_video(self):
-        """모든 프레임에서 가장 큰 영상을 찾는다. (frame, handle) 또는 None."""
+    def _find_video(self, selector=None):
+        """모든 프레임(iframe 플레이어 포함)에서 가장 큰 영상을 찾는다.
+
+        (frame, handle) 또는 None. 아직 메타데이터가 없어 크기가 0인
+        <video>도 영상이다. bounding_box가 실패해도(숨김/프레임 분리 중)
+        그 프레임을 통째로 버리면 안 된다.
+        """
+        selector = selector or self.video_selector
         best = None
-        best_area = 0.0
+        best_area = -1.0
         for frame in self._page.frames:
             try:
-                h = frame.evaluate_handle(_FIND_VIDEO, self.video_selector)
+                h = frame.evaluate_handle(_FIND_VIDEO, selector)
                 el = h.as_element()
                 if el is None:
                     h.dispose()
                     continue
-                box = el.bounding_box() or {"width": 0, "height": 0}
-                area = box["width"] * box["height"] + 1
+                try:
+                    box = el.bounding_box() or {"width": 0, "height": 0}
+                except Exception:  # noqa: BLE001 - 숨김 영상은 박스가 없을 수 있다
+                    box = {"width": 0, "height": 0}
+                area = box["width"] * box["height"]
                 if area > best_area:
                     if best:
                         best[1].dispose()
@@ -409,9 +419,32 @@ class BrowserController:
                     el.dispose()
             except Exception as exc:
                 if "valid selector" in str(exc) or "SyntaxError" in str(exc):
-                    raise BrowserError(f"영상 선택자 오류: {self.video_selector}") from exc
+                    raise BrowserError(f"영상 선택자 오류: {selector}") from exc
                 continue
+        if best is None and selector != "video":
+            # 사이트 규칙의 선택자가 컨테이너를 가리키면 <video>로 다시 찾는다
+            return self._find_video("video")
         return best
+
+    def _try_activate_player(self) -> None:
+        """영상이 아직 안 생긴 플레이어(서버 선택/재생 버튼 대기)를 깨운다."""
+        js = """() => {
+          const sels = ['[class*="play" i][class*="button" i]', 'button[aria-label*="play" i]',
+                        '.jw-icon-playback', '.vjs-big-play-button', '.plyr__control--overlaid',
+                        '[class*="server" i] [class*="item" i]', '[class*="episode" i] [class*="server" i]'];
+          for (const sel of sels) {
+            const el = document.querySelector(sel);
+            if (el) { const r = el.getBoundingClientRect();
+              if (r.width && r.height) { el.click(); return sel; } }
+          }
+          return null;
+        }"""
+        for frame in self._page.frames:
+            try:
+                if frame.evaluate(js):
+                    return
+            except Exception:  # noqa: BLE001
+                continue
 
     def wait_for_video(self, timeout: float = 20) -> bool:
         return self.call(lambda: self.wait_for_video_on_thread(timeout), timeout=timeout + 10)
@@ -420,12 +453,23 @@ class BrowserController:
         import time
 
         end = time.monotonic() + timeout
+        next_activate = time.monotonic() + 4
         while self._alive() and time.monotonic() < end:
             found = self._find_video()
             if found:
                 found[1].dispose()
+                self.video_diag = ""
                 return True
+            if time.monotonic() >= next_activate:
+                # iframe 플레이어가 클릭 전에는 <video>를 안 만드는 사이트가 있다
+                self._try_activate_player()
+                next_activate = time.monotonic() + 5
             self._page.wait_for_timeout(250)
+        try:
+            frames = [f.url for f in self._page.frames]
+        except Exception:  # noqa: BLE001
+            frames = []
+        self.video_diag = f"프레임 {len(frames)}개: " + ", ".join(frames[:4])
         return False
 
     def _with_video(self, js: str, arg=None):
