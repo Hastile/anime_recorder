@@ -76,3 +76,53 @@ def test_ui_is_player_first_with_sheets(tmp_path):
     # 출력 경로 미확인 상태에서는 오퍼가 거부된다 (PC 무음 원칙)
     r = client.post("/api/stream/offer", json={"sdp": "v=0", "type": "offer"})
     assert r.status_code == 409
+
+
+class ReadyAudio:
+    ready = True
+    checking = False
+    error = None
+
+    def open_stream(self, callback):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def stream():
+            yield
+
+        return stream()
+
+
+def test_offer_answers_with_real_aiortc():
+    """aiortc MediaStreamTrack.recv는 추상 메서드라 트랙 생성부터 검증한다."""
+    aiortc = pytest.importorskip("aiortc")
+    import asyncio
+
+    async def run():
+        client = aiortc.RTCPeerConnection()
+        client.addTransceiver("video", direction="recvonly")
+        client.addTransceiver("audio", direction="recvonly")
+        await client.setLocalDescription(await client.createOffer())
+        mgr = StreamManager(StreamConfig(), ReadyAudio())
+        try:
+            answer = await mgr.handle_offer(
+                client.localDescription.sdp, client.localDescription.type)
+            assert answer["type"] == "answer" and "m=video" in answer["sdp"]
+            assert "m=audio" in answer["sdp"]
+        finally:
+            for pc in list(mgr.peers):
+                await mgr._close_peer(pc, *list(mgr.video_tracks)[:1],
+                                      *list(mgr.audio_tracks)[:1])
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_offer_failure_is_recorder_error_not_500():
+    pytest.importorskip("aiortc")
+    import asyncio
+
+    mgr = StreamManager(StreamConfig(), ReadyAudio())
+    with pytest.raises(RecorderError, match="스트림 연결 실패"):
+        asyncio.run(mgr.handle_offer("not-an-sdp", "offer"))
+    assert mgr.peers == set()  # 실패한 피어가 남지 않는다

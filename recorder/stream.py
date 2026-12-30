@@ -21,6 +21,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import time
 import urllib.error
 import urllib.request
@@ -30,6 +31,8 @@ from .library import RecorderError
 
 AUDIO_RATE = 48000
 VIDEO_CLOCK = 90000
+
+log = logging.getLogger(__name__)
 
 
 def pts_for(capture_ts: float, origin: float, clock: int) -> int:
@@ -85,16 +88,22 @@ class _Track:
 def _make_track(kind: str, manager: "StreamManager", recv):
     from aiortc import MediaStreamTrack
 
+    # recv는 aiortc에서 추상 메서드다. 인스턴스에 나중에 붙이는 방식으로는
+    # Track() 생성 자체가 TypeError로 실패하므로 클래스에 정의해야 한다.
     class Track(MediaStreamTrack):
-        pass
+        def __init__(self):
+            super().__init__()
+            self._inner = _Track(manager)
+
+        async def recv(self):
+            return await recv(self._inner)
+
+        def stop(self) -> None:
+            self._inner.stop()
+            super().stop()
 
     Track.kind = kind
-    track = Track()
-    inner = _Track(manager)
-    track._inner = inner
-    track.recv = lambda: recv(inner)
-    track.stop = lambda: (inner.stop(), MediaStreamTrack.stop(track))[1]
-    return track
+    return Track()
 
 
 class StreamManager:
@@ -175,10 +184,9 @@ class StreamManager:
         return await asyncio.to_thread(fetch)
 
     async def _screencast_loop(self) -> None:
-        import websockets
-
         while self.peers:
             try:
+                import websockets
                 target = pick_target(await self._cdp_targets(), self.url_provider())
                 if not target:
                     raise RecorderError("전용 브라우저 페이지를 찾지 못했습니다")
@@ -235,8 +243,9 @@ class StreamManager:
         def callback(data, frames, timing, status):
             loop.call_soon_threadsafe(push, bytes(data))
 
-        self._audio_stream = self.audio.open_stream(callback)
-        self._audio_stream.__enter__()
+        stream = self.audio.open_stream(callback)
+        stream.__enter__()  # 실패하면 _audio_stream에 남기지 않는다
+        self._audio_stream = stream
 
     def _stop_audio_source(self) -> None:
         if self._audio_stream is not None:
@@ -258,32 +267,33 @@ class StreamManager:
         except ImportError as exc:
             raise RecorderError("aiortc가 없습니다. pip install aiortc 후 서버를 재시작하세요") from exc
 
-        pc = RTCPeerConnection()
-        video = _make_track("video", self, self._recv_video)
-        audio = _make_track("audio", self, self._recv_audio)
-        pc.addTrack(video)
-        pc.addTrack(audio)
-
-        async with self._lock:
-            first = not self.peers
-            self.peers.add(pc)
-            self.video_tracks.add(video)
-            self.audio_tracks.add(audio)
-            if first:
-                self._origin = None
-                self.frames = 0
-                self.drops = 0
-                task = asyncio.create_task(self._screencast_loop())
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
-                self._start_audio_source(asyncio.get_running_loop())
-
-        @pc.on("connectionstatechange")
-        async def _on_state():
-            if pc.connectionState in ("failed", "closed", "disconnected"):
-                await self._close_peer(pc, video, audio)
-
+        pc = video = audio = None
         try:
+            pc = RTCPeerConnection()
+            video = _make_track("video", self, self._recv_video)
+            audio = _make_track("audio", self, self._recv_audio)
+            pc.addTrack(video)
+            pc.addTrack(audio)
+
+            async with self._lock:
+                first = not self.peers
+                self.peers.add(pc)
+                self.video_tracks.add(video)
+                self.audio_tracks.add(audio)
+                if first:
+                    self._origin = None
+                    self.frames = 0
+                    self.drops = 0
+                    task = asyncio.create_task(self._screencast_loop())
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
+                    self._start_audio_source(asyncio.get_running_loop())
+
+            @pc.on("connectionstatechange")
+            async def _on_state():
+                if pc.connectionState in ("failed", "closed", "disconnected"):
+                    await self._close_peer(pc, video, audio)
+
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=sdp_type))
             answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
@@ -292,9 +302,16 @@ class StreamManager:
                 if pc.iceGatheringState == "complete":
                     break
                 await asyncio.sleep(0.05)
-        except Exception:
-            await self._close_peer(pc, video, audio)
+        except RecorderError:
+            if pc is not None and video is not None and audio is not None:
+                await self._close_peer(pc, video, audio)
             raise
+        except Exception as exc:  # noqa: BLE001 - 500으로 새지 않게 폰에 이유를 준다
+            log.exception("스트림 오퍼 처리 실패")
+            if pc is not None and video is not None and audio is not None:
+                await self._close_peer(pc, video, audio)
+            self.error = f"스트림 연결 실패 ({type(exc).__name__}: {exc})"
+            raise RecorderError(self.error) from exc
         return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
 
     async def _close_peer(self, pc, video, audio) -> None:
