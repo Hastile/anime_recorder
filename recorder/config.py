@@ -67,6 +67,17 @@ class AudioConfig:
 
 
 @dataclass
+class StreamConfig:
+    # 폰용 WebRTC A/V 스트림 (CDP screencast + VB-CABLE). 끄면 PCM 오디오만 쓴다.
+    enabled: bool = True
+    # 전용 브라우저 CDP 포트 (127.0.0.1에만 연다). 다른 앱과 겹치면 바꾼다.
+    cdp_port: int = 9223
+    width: int = 1280
+    height: int = 720
+    quality: int = 55  # screencast JPEG 품질
+
+
+@dataclass
 class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     obs: ObsConfig = field(default_factory=ObsConfig)
@@ -74,6 +85,7 @@ class Config:
     recording: RecordingConfig = field(default_factory=RecordingConfig)
     data_dir: Path = Path("data")
     audio: AudioConfig = field(default_factory=AudioConfig)
+    stream: StreamConfig = field(default_factory=StreamConfig)
 
 
 def _fill(dc, values: dict):
@@ -89,6 +101,7 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
         with open(path, "rb") as f:
             raw = tomllib.load(f)
         _fill(cfg.audio, raw.get("audio", {}))
+        _fill(cfg.stream, raw.get("stream", {}))
         _fill(cfg.server, raw.get("server", {}))
         _fill(cfg.obs, raw.get("obs", {}))
         _fill(cfg.browser, raw.get("browser", {}))

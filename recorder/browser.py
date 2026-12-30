@@ -61,7 +61,7 @@ _APPLY_FILL = """(el, css) => {
 class BrowserController:
     def __init__(self, executable: str | None, profile_dir: Path, *, size: list[int] | None = None,
                  position: list[int] | None = None, extra_args: list[str] | None = None,
-                 headless: bool = False, hide_window: bool = False):
+                 headless: bool = False, hide_window: bool = False, cdp_port: int = 0):
         self.video_selector = "video"
         self.video_timeout = 20
         self.audio = None
@@ -70,6 +70,7 @@ class BrowserController:
         self.size = size
         self.position = position
         self.hide_window = hide_window
+        self.cdp_port = cdp_port
         self.extra_args = extra_args or []
         self.headless = headless
         self._q: queue.Queue = queue.Queue()
@@ -117,6 +118,10 @@ class BrowserController:
         pos = self.position if visible else effective_position(self.position, self.hide_window)
         if pos:
             args.append(f"--window-position={pos[0]},{pos[1]}")
+        if self.cdp_port:
+            # 폰 스트림용 CDP screencast. 로컬호스트에만 연다.
+            args += [f"--remote-debugging-port={self.cdp_port}",
+                     "--remote-debugging-address=127.0.0.1"]
         args += self.extra_args
         # --app: 주소창/탭 없는 창 → 녹화 화면이 깔끔
         args.append(f"--app={url}")

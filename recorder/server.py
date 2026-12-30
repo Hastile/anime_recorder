@@ -55,6 +55,11 @@ class DeleteReq(BaseModel):
     ticket: str
 
 
+class OfferReq(BaseModel):
+    sdp: str
+    type: str = "offer"
+
+
 class PairStartReq(BaseModel):
     device: str = ""
 
@@ -188,6 +193,10 @@ def create_app(rec: Recorder, *, background: bool = True, pairing: Pairing | Non
     def remove_device(device_id: str):
         pairing.remove(device_id)
         return {"ok": True}
+
+    @app.post("/api/stream/offer", dependencies=dep)
+    async def stream_offer(req: OfferReq):
+        return await rec.stream.handle_offer(req.sdp, req.type)
 
     @app.get("/api/health", dependencies=dep)
     @app.get("/api/status", dependencies=dep)

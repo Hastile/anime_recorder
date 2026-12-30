@@ -21,6 +21,7 @@ from .library import Library, RecorderError, RecordingBusy, VIDEO_EXT, safe_file
 from .isolation import process_memory, APP_AUDIO_KINDS, WINDOW_KINDS
 from .obs import ObsError
 from .sessions import Session, SessionStore
+from .stream import StreamManager
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +84,8 @@ def make_player(cfg: Config):
     b = cfg.browser
     ctl = BrowserController(find_browser(b.executable), cfg.data_dir / "browser-profile",
                             size=b.window_size or None, position=b.window_position or None,
-                            extra_args=b.extra_args, hide_window=b.hide_window)
+                            extra_args=b.extra_args, hide_window=b.hide_window,
+                            cdp_port=cfg.stream.cdp_port if cfg.stream.enabled else 0)
     ctl.video_timeout = b.video_timeout
     ctl.controllable = True
     return ctl
@@ -101,6 +103,7 @@ class Recorder:
         self.audio = Audio(cfg.audio, self._pid_finder, cfg.obs.port if local_obs else None)
         if hasattr(self.player, "audio"):
             self.player.audio = self.audio
+        self.stream = StreamManager(cfg.stream, self.audio, url_provider=self._current_url)
         self._sleep = sleep
         self.sessions = SessionStore(cfg.data_dir / "sessions")
         self.files = Library(self)
@@ -118,6 +121,14 @@ class Recorder:
     def event(self, msg: str, level: str = "info") -> None:
         getattr(log, "error" if level == "error" else "info")(msg)
         self.events.appendleft({"time": datetime.now().strftime("%H:%M:%S"), "msg": msg, "level": level})
+
+    def _current_url(self):
+        try:
+            if hasattr(self.player, "tabs"):
+                return next((t["url"] for t in self.player.tabs() if t["current"]), None)
+        except Exception:
+            return None
+        return None
 
     # ---- 상태 -------------------------------------------------------
     def status(self) -> dict:
@@ -157,6 +168,7 @@ class Recorder:
             "browser": browser,
             "source": reanime.metadata(browser["url"], browser["title"]) if (player or {}).get("found") else None,
             "audio": self.audio.status(),
+            "stream": self.stream.status(),
             "recordings_dir": self.cfg.recording.recordings_dir or rec_dir,
             "starting": self.starting,
             "session": active.__dict__.copy() if active else None,

@@ -4,5 +4,6 @@ obsws-python>=1.7
 psutil>=5.9
 playwright>=1.44
 websockets>=13
+aiortc>=1.9
 sounddevice>=0.5.1; sys_platform == "win32"
 pycaw>=20251023; sys_platform == "win32"

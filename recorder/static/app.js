@@ -8,7 +8,7 @@ const store = {
 };
 let token = store.get("token");
 let state = null;
-let tab = "rec";
+let sheet = null;
 
 // ---------- 공유받은 주소 ----------
 // 안드로이드 앱: #token=...&share=...   /   설치한 웹앱(PWA) 공유: ?url=...&text=...&title=...
@@ -107,16 +107,18 @@ click("#confirm-pin", async () => {
   } catch(e) {text("#pair-message",e.message);}
 });
 
-function go(name) {
-  tab = name;
-  document.querySelectorAll("section").forEach(s => s.hidden = s.id !== name);
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
-  window.scrollTo(0,0);
+function go(name) {  // 하단 시트 열기/닫기. 플레이어는 항상 뒤에 남아 있다.
+  sheet = name;
+  document.querySelectorAll(".sheet").forEach(s => s.hidden = s.id !== name);
+  $("#sheet-backdrop").hidden = !name;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.sheet === name));
   if (name === "sites") act(loadSites);
   if (name === "list") act(loadFiles);
   if (name === "health") preview();
 }
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.tab));
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(sheet === b.dataset.sheet ? null : b.dataset.sheet));
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => go(null));
+$("#sheet-backdrop").onclick = () => go(null);
 click("#mixer",() => {
   if (confirm("전용 창을 빈 페이지로 바꾸고 무음 신호를 90초 동안 보낼까요?"))
     act(() => post("/api/audio/setup"), "볼륨 믹서에서 전용 앱을 CABLE Input으로 지정하세요");
@@ -214,6 +216,13 @@ for (const [id,delta] of [["#back",-10],["#forward",10]])
 
 function renderStatus() {
   const {obs,session,player:p,browser:b,audio:a,disk,isolation} = state;
+  const dot = (id, ok, warn) => { const el = $(id); el.className = "dot " + (ok ? "ok" : warn ? "warn" : "bad"); };
+  dot("#dot-obs", obs.connected, false);
+  dot("#dot-browser", b.alive, false);
+  dot("#dot-audio", a.route_checked, !a.error);
+  const idleHome = !p?.found && !obs.recording;
+  $("#home").hidden = !idleHome;
+  $("#stage-msg").hidden = idleHome || document.body.classList.contains("streaming");
   text("#conn",obs.connected ? "OBS 연결" : "OBS 끊김");
   $("#conn").className = obs.connected?"ok":"bad";
   text("#disk",disk ? gb(disk.free) : "");
@@ -271,7 +280,7 @@ async function refresh() {
 }
 let lastImage;
 async function preview() {
-  if (tab!=="health" || !$("#preview-box").open || document.hidden || !token) return;
+  if (sheet!=="health" || !$("#preview-box").open || document.hidden || !token) return;
   try {
     const blob = await api("/api/preview?width=640");
     if (blob) {
@@ -288,6 +297,7 @@ async function loadSites() {
   sites = data.sites;
   $("#site-list").replaceChildren(option("저장한 사이트",""),...sites.map((s,i) => option(new URL(s.home).host,String(i))));
   setList("#recent",data.recent,item => siteAction("watch",item.url));
+  setList("#home-recent",data.recent,item => siteAction("watch",item.url));
 }
 $("#site-list").onchange = e => {
   const s = sites[e.target.value]; if (!s) return;
@@ -328,7 +338,7 @@ async function siteAction(action,url="",value="") {
       $("#quality").replaceChildren(...(r.qualities.length ? r.qualities.map(q => new Option(q.title,q.value,false,q.selected)) : [option("화질","")]));
     }
     if (["watch","next","previous"].includes(action)) {
-      $("#url").value = ""; $("#start-at").value = ""; $("#automatic").checked=true; go("rec");
+      $("#url").value = ""; $("#start-at").value = ""; $("#automatic").checked=true; go(null);
     }
     await refresh();
   } catch(e) {text("#site-status",e.message); toast(e.message,true);}
@@ -344,6 +354,8 @@ click("#rea",()=>{
   text("#site-status","Reanime · 영문 또는 자주 쓰는 한글 작품명으로 검색");
 });
 $("#query").onkeydown=e=>{if(e.key==="Enter" && !e.isComposing) $("#search").click();};
+click("#home-search",() => { $("#query").value = $("#home-query").value; go("sites"); $("#search").click(); });
+$("#home-query").onkeydown=e=>{if(e.key==="Enter" && !e.isComposing) $("#home-search").click();};
 for (const name of ["discover","search","episodes","watch"])
   click("#"+name,() => siteAction(name,$("#address").value.trim(),$("#query").value.trim()));
 click("#prev",() => siteAction("previous"));
@@ -417,6 +429,7 @@ async function loadFiles() {
 click("#reload",() => act(loadFiles));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 refresh();
+act(loadSites);
 setInterval(() => !document.hidden && refresh(), 1500);
 setInterval(preview, 3000);
 document.addEventListener("visibilitychange",() => {if(!document.hidden) refresh();});

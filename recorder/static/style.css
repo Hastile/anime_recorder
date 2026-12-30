@@ -76,3 +76,25 @@ img {max-width:100%}
 #site-status {color:var(--mint)}
 .display-name {display:block; font-size:16px}
 .original-title {display:block; font-size:12px; margin-top:2px}
+
+/* 플레이어 중심 레이아웃 */
+.dots {display:inline-flex; gap:5px; margin-left:8px}
+.dot {width:9px; height:9px; border-radius:50%; background:#5a6678; border:0}
+.dot.ok {background:var(--mint)} .dot.warn {background:#ffca80} .dot.bad {background:var(--warm)}
+.stage {position:relative; aspect-ratio:16/9; background:#000; border:1px solid var(--line);
+  border-radius:18px; overflow:hidden; margin-bottom:10px}
+.stage video {width:100%; height:100%; object-fit:contain; display:block; background:#000}
+#stage-empty {position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center;
+  padding:16px; text-align:center; overflow:auto}
+body.streaming #stage-empty {display:none}
+#stream-state {position:absolute; left:10px; bottom:8px; background:#000a; padding:2px 8px;
+  border-radius:8px; font-size:12px}
+#home {text-align:left}
+#home-recent button {text-align:left; margin:3px 0}
+.sheet {position:fixed; inset:auto 0 0 0; width:min(100%,560px); margin:auto; max-height:88dvh;
+  overflow:auto; background:#141a22; border:1px solid var(--line); border-bottom:0;
+  border-radius:20px 20px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); z-index:30}
+#sheet-backdrop {position:fixed; inset:0; background:#000a; z-index:29}
+.sheet-close {width:auto; padding-inline:16px}
+nav {z-index:20}
+@media (max-height:700px) { .stage {aspect-ratio:16/8} }

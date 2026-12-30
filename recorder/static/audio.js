@@ -1,12 +1,13 @@
 // 사용자 탭 안에서 AudioContext를 열어 모바일 자동재생 제한을 지킨다.
 (() => {
   let ctx, socket, next = 0, timer, retry, rate, rtt, last, losses = 0, attempts = 0;
-  const message = s => text("#audio-state",s);
+  const message = s => { text("#audio-state",s); text("#stream-state",s); };
   function stop(reason="폰 오디오 꺼짐") {
     clearTimeout(retry); clearInterval(timer);
     const old = socket; socket = null; old?.close();
     ctx?.close(); ctx = null; next = 0;
     text("#sound","소리 켜기"); $("#sound").classList.remove("on"); message(reason);
+    document.body.classList.remove("streaming");
   }
   function connect() {
     if (!ctx) return;
@@ -59,7 +60,8 @@
       retry = setTimeout(connect,Math.min(5000,500*attempts));
     };
   }
-  click("#sound", async () => {
+  window.pcmActive = () => !!ctx;
+  window.togglePcmAudio = async () => {
     if (ctx) return stop();
     try {
       ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint:"interactive"});
@@ -69,6 +71,6 @@
       text("#sound","소리 끄기"); $("#sound").classList.add("on");
       connect();
     } catch(e) {stop(e.message);}
-  });
+  };
   window.addEventListener("pagehide",() => stop());
 })();

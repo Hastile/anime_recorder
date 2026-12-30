@@ -50,6 +50,15 @@ rename_to_title = true
 [storage]
 data_dir = "data"
 
+[stream]
+# 폰용 WebRTC 영상+소리 스트림. 켜면 전용 브라우저 CDP 포트를 127.0.0.1에만 엽니다.
+# 설치: pip install aiortc (start.bat 재실행 시 requirements로 자동 설치되지 않으니 한 번 실행)
+enabled = true
+cdp_port = 9223
+width = 1280
+height = 720
+quality = 55
+
 [audio]
 # 전용 브라우저의 Windows 볼륨 믹서 출력과 VB-CABLE의 반대편 녹음 장치.
 # 실제 WASAPI 이름과 일치해야 합니다 (공백과 대소문자는 무시). 기본 장치로 대체하지 않습니다.

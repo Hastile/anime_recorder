@@ -12,9 +12,28 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><strong><i></i> Anime Recorder</strong><span id="conn">연결 중…</span><span id="disk"></span></header>
+<header>
+  <strong><i></i> Anime Recorder</strong>
+  <span class="dots" role="status" aria-label="상태">
+    <span id="dot-obs" class="dot" title="OBS"></span>
+    <span id="dot-browser" class="dot" title="브라우저"></span>
+    <span id="dot-audio" class="dot" title="오디오"></span>
+  </span>
+  <span id="conn">연결 중…</span><span id="disk"></span>
+</header>
 <main>
 <section id="rec">
+  <div class="stage">
+    <video id="stream" playsinline></video>
+    <div id="stage-empty">
+      <p id="stage-msg">소리를 켜면 PC 화면과 소리가 여기로 옵니다</p>
+      <div id="home" hidden>
+        <div class="row"><input id="home-query" type="search" placeholder="작품명 · 예: 프리렌" aria-label="작품 검색"><button id="home-search">검색</button></div>
+        <h3>최근 본 영상</h3><div id="home-recent"></div>
+      </div>
+    </div>
+    <small id="stream-state" role="status"></small>
+  </div>
   <article class="track">
     <div class="between"><small id="mode">전용 브라우저</small><b id="timer">00:00</b></div>
     <h2 id="playing">재생할 영상을 선택하세요</h2>
@@ -23,7 +42,7 @@
     <div class="row"><button id="back">−10초</button><button id="play" class="mint">재생</button><button id="forward">+10초</button></div>
     <div class="row"><button id="prev">이전화</button><select id="quality" aria-label="화질" disabled><option>화질</option></select><button id="next">다음화</button></div>
   </article>
-  <div class="row"><button id="sound">소리 켜기</button><small id="audio-state" role="status">폰 오디오 꺼짐</small></div>
+  <div class="row"><button id="sound">소리 켜기</button><small id="audio-state" role="status">폰 스트림 꺼짐</small></div>
   <div id="idle">
     <div class="between" id="naming" hidden>
       <label><input id="automatic" type="checkbox" checked> 자동 이름</label>
@@ -43,8 +62,12 @@
   <button id="warning" class="link"></button>
   <div id="saved"></div>
 </section>
-<section id="sites" hidden>
-  <div class="between"><h2>사이트 탐색</h2><button id="rea" class="mint">Reanime</button></div>
+</main>
+
+<div id="sheet-backdrop" hidden></div>
+<section id="sites" class="sheet" hidden>
+  <div class="between"><h2>사이트 탐색</h2><button class="sheet-close" data-close>닫기</button></div>
+  <div class="between"><span></span><button id="rea" class="mint">Reanime</button></div>
   <div class="row"><input id="query" type="search" placeholder="작품명 · 예: 프리렌"><button id="search">검색</button></div>
   <details><summary>사이트 주소 · 다른 사이트 · 구조 분석</summary>
   <select id="site-list" aria-label="저장한 사이트"><option value="">저장한 사이트</option></select>
@@ -61,13 +84,14 @@
   <div id="results"></div>
   <h3>최근 본 영상</h3><div id="recent"></div>
 </section>
-<section id="list" hidden>
-  <div class="between"><h2>녹화본 관리</h2><button id="reload">새로고침</button></div>
+<section id="list" class="sheet" hidden>
+  <div class="between"><h2>녹화본 관리</h2><button class="sheet-close" data-close>닫기</button></div>
+  <div class="between"><span></span><button id="reload">새로고침</button></div>
   <p id="root"></p><div id="files"></div>
   <details><summary>녹화 이력 · 목록에서만 삭제</summary><div id="history"></div></details>
 </section>
-<section id="health" hidden>
-  <h2>상태 점검</h2>
+<section id="health" class="sheet" hidden>
+  <div class="between"><h2>상태 점검</h2><button class="sheet-close" data-close>닫기</button></div>
   <article id="report"></article><ul id="checks"></ul>
   <details><summary>PC 무음 설정 순서</summary>
     <button id="mixer">볼륨 믹서 설정용 무음 신호 · 90초</button>
@@ -80,8 +104,12 @@
   <details id="preview-box"><summary>OBS 미리보기</summary><img id="preview" alt="OBS 미리보기"></details>
   <h3>최근 작업</h3><div id="events"></div>
 </section>
-</main>
-<nav><button data-tab="rec" class="on">리모컨</button><button data-tab="sites">사이트 탐색</button><button data-tab="list">녹화본 관리</button><button data-tab="health">상태 점검</button></nav>
+
+<nav>
+  <button data-sheet="sites">탐색</button>
+  <button data-sheet="list">녹화본</button>
+  <button data-sheet="health">상태</button>
+</nav>
 <dialog id="token-dlg">
   <form method="dialog">
     <h2>PC 연결</h2>
@@ -95,4 +123,5 @@
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
 <script src="audio.js"></script>
+<script src="stream.js"></script>
 </body></html>

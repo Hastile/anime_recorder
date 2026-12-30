@@ -1,6 +1,6 @@
 // 앱 껍데기만 캐시한다. API 응답은 항상 네트워크로.
-const CACHE = "recorder-v6";
-const SHELL = ["./", "index.html", "style.css", "app.js", "audio.js", "icon.svg", "manifest.webmanifest"];
+const CACHE = "recorder-v7";
+const SHELL = ["./", "index.html", "style.css", "app.js", "audio.js", "stream.js", "icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
   self.skipWaiting();
