@@ -327,3 +327,19 @@ def test_binding_failure_names_the_problem(env):
     detail = r.json()["detail"]
     assert "OBS 녹화 준비 실패" in detail and "장면:" in detail
     assert not obs.recording and rec.last_error == detail
+
+
+def test_phone_root_url_resolved_from_title(env, monkeypatch):
+    # 폰 주소창이 루트만 읽혀도 제목으로 회차 URL을 찾아 그 페이지를 연다.
+    rec, obs, player, client, tmp = env
+    from recorder.adapters import reanime
+    monkeypatch.setattr(reanime, "search_http", lambda name: {"results": [
+        {"title": "Example Season 2", "url": reanime.HOME + "/anime/show"}]})
+    player.title = "Example Season 2 - Episode 4 | Re:ANIME"
+    s = client.post("/api/record/start", json={
+        "url": "https://reanime.cz/",
+        "title": "Example Season 2 - Episode 4 | Re:ANIME",
+        "start_at": 571.83, "live": True, "source": "phone"}).json()
+    assert s["url"] == "https://reanime.cz/watch/show?ep=4"
+    assert s["title"].startswith("S2 E04")
+    assert player.opened == "https://reanime.cz/watch/show?ep=4"

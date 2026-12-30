@@ -123,15 +123,28 @@ class LinkService : AccessibilityService() {
         if (now - lastUrlAt < 400) return
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != pkg) return
+        // Chrome/Samsung Internet 주소창은 포커스가 없을 때 도메인만 보여준다.
+        // text 외에 contentDescription/hint에도 전체 주소가 있을 수 있어 모두 보고,
+        // 경로가 있는 후보를 우선한다. 루트 주소만 읽히면 이전 경로 주소를
+        // 덮어쓰지 않는다 (서버가 제목과 대조해 어긋나면 제목으로 역추적).
+        val candidates = mutableListOf<String>()
         for (id in URL_BAR_IDS) {
             val nodes: List<AccessibilityNodeInfo> = root.findAccessibilityNodeInfosByViewId("$pkg:id/$id") ?: continue
             val node = nodes.firstOrNull() ?: continue
             if (node.isFocused) return // 주소를 입력하는 중
-            val url = normalizeUrl(node.text?.toString()) ?: continue
-            lastUrl = url
-            lastUrlAt = now
-            return
+            listOf(node.text, node.contentDescription, node.hintText).forEach { raw ->
+                normalizeUrl(raw?.toString())?.let { candidates += it }
+            }
         }
+        val best = candidates.maxByOrNull { it.substringAfter("://").substringAfter('/', "").length }
+            ?: return
+        val bestPath = best.substringAfter("://").substringAfter('/', "")
+        val prevPath = lastUrl?.substringAfter("://")?.substringAfter('/', "") ?: ""
+        if (bestPath.isEmpty() && prevPath.isNotEmpty() &&
+            lastUrl?.substringAfter("://")?.substringBefore('/') ==
+            best.substringAfter("://").substringBefore('/')) return
+        lastUrl = best
+        lastUrlAt = now
     }
 
     private fun normalizeUrl(text: String?): String? {

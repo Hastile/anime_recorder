@@ -185,3 +185,21 @@ def test_reanime_http_parse_search_and_listing():
     assert list(links) == ["488", "489"]
     assert links["488"]["title"].startswith("488. ")
     assert links["489"]["url"].endswith("ep=489")
+
+
+def test_reanime_resolve_from_title():
+    from recorder.adapters import reanime as r
+    title = "STEEL BALL RUN JoJo's Bizarre Adventure 2nd - 3rd STAGE - Episode 3 | Re:ANIME"
+    assert r.parse_episode_title(title) == (
+        "STEEL BALL RUN JoJo's Bizarre Adventure 2nd - 3rd STAGE", "3")
+    assert r.parse_episode_title("Re:ANIME — Stream Anime Free Online") is None
+    def fake_search(name):
+        return {"results": [
+            {"title": "Steel Ball Run: JoJo's Bizarre Adventure 1st Stage",
+             "url": r.HOME + "/anime/sbr1"},
+            {"title": "STEEL BALL RUN JoJo's Bizarre Adventure 2nd - 3rd STAGE",
+             "url": r.HOME + "/anime/sbr23"},
+        ]}
+    assert r.resolve_from_title(title, search=fake_search) == r.HOME + "/watch/sbr23?ep=3"
+    with pytest.raises(RecorderError, match="공유"):
+        r.resolve_from_title("Unknown Show - Episode 1 | Re:ANIME", search=fake_search)

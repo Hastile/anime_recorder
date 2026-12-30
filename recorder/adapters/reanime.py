@@ -419,6 +419,39 @@ def adjacent(page, forward):
     raise ValueError("첫 회 또는 마지막 회입니다")
 
 
+def parse_episode_title(title):
+    """폰 MediaSession 제목 "작품명 - Episode 3 | Re:ANIME" -> (작품명, 회차)."""
+    m = re.fullmatch(r"(.+?)\s+-\s+Episode\s+(" + EP + r")(?:\s*\|\s*Re:ANIME)?",
+                     (title or "").strip(), re.I)
+    return (m[1].strip(), m[2]) if m else None
+
+
+def _norm_name(name):
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower().replace("’", "'")).strip()
+
+
+def resolve_from_title(title, search=None):
+    """제목만으로 회차 URL을 역추적한다.
+
+    폰 브라우저 주소창은 포커스가 없을 때 도메인만 보여줘 접근성 읽기로는
+    경로(/watch/...?ep=N)를 얻을 수 없다. MediaSession 제목에는 작품명과
+    회차가 들어 있으므로, 어댑터 검색으로 작품을 찾아 회차 URL을 만든다.
+    동명이작 오인 방지를 위해 정규화한 제목이 정확히 일치하는 결과만 쓴다.
+    """
+    parsed = parse_episode_title(title)
+    if not parsed:
+        return None
+    name, number = parsed
+    rows = (search or search_http)(name)["results"]
+    exact = [r for r in rows if _norm_name(r["title"]) == _norm_name(name)]
+    if len(exact) != 1:
+        raise RecorderError(
+            f"폰 주소에서 회차 경로를 읽지 못했고 제목 '{name}' 검색 결과에서 "
+            f"정확히 일치하는 작품을 찾지 못했습니다 (후보 {len(rows)}개). "
+            "브라우저 공유 → PC에서 녹화로 보내주세요")
+    return link(slug(exact[0]["url"]), number)
+
+
 def verify(page, requested):
     info = metadata(page.url, page.title())
     if not info or (requested and (slug(requested) != info["key"] or

@@ -239,6 +239,25 @@ class Recorder:
                 self.last_error = str(e)
                 self.event(f"녹화 시작 실패: {e}", "error")
                 raise RecorderError(str(e)) from e
+        # 폰 주소창은 도메인만 읽히는 경우가 많다(Chrome/Samsung Internet은
+        # 포커스 없을 때 경로를 숨김). 제목에 회차가 있는데 URL에 회차
+        # 경로가 없거나 어긋나면 제목 검색으로 실제 재생 URL을 역추적한다.
+        if url and reanime.matches(url):
+            parsed = reanime.parse_episode_title(title)
+            if parsed and (not reanime.slug(url) or reanime.episode(url) != parsed[1]):
+                try:
+                    if reanime.slug(url) and "/anime/" in url:
+                        resolved = reanime.link(reanime.slug(url), parsed[1])
+                    else:
+                        resolved = reanime.resolve_from_title(title)
+                except Exception as e:  # noqa: BLE001
+                    msg = str(e) if isinstance(e, RecorderError) else f"제목으로 회차 주소 찾기 실패: {e}"
+                    self.last_error = msg
+                    self.event(f"녹화 시작 실패: {msg}", "error")
+                    raise RecorderError(msg) from e
+                if resolved:
+                    self.event(f"폰 주소가 루트라 제목으로 회차 주소를 찾았습니다: {resolved}")
+                    url = resolved
         requested = time.monotonic()
         phone_position = start_at if live else None
         with self._lock:
