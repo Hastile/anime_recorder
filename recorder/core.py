@@ -15,7 +15,8 @@ from .config import Config
 from .audio import Audio
 from .adapters import Adapters, Action, origin, reanime
 from .isolation import (GLOBAL_AUDIO_KINDS, BrowserWindow, WindowControl, build_browser_cmd,
-                        check_obs_setup, find_browser, popen_kwargs, profile_pids)
+                        check_obs_setup, effective_position, find_browser, popen_kwargs,
+                        profile_pids)
 from .library import Library, RecorderError, RecordingBusy, VIDEO_EXT, safe_filename
 from .isolation import process_memory, APP_AUDIO_KINDS, WINDOW_KINDS
 from .obs import ObsError
@@ -56,7 +57,9 @@ class LegacyPlayer:
             raise RecorderError("녹화용 브라우저(크롬/엣지)를 찾을 수 없습니다. config.toml의 browser.executable을 지정하세요")
         subprocess.Popen(build_browser_cmd(
             exe, self.cfg.data_dir / "browser-profile", url,
-            size=b.window_size or None, position=b.window_position or None, extra=b.extra_args),
+            size=b.window_size or None,
+            position=effective_position(b.window_position or None, b.hide_window),
+            extra=b.extra_args),
             **popen_kwargs())
 
     def wait_for_video(self, timeout: float = 20) -> bool:
@@ -80,7 +83,7 @@ def make_player(cfg: Config):
     b = cfg.browser
     ctl = BrowserController(find_browser(b.executable), cfg.data_dir / "browser-profile",
                             size=b.window_size or None, position=b.window_position or None,
-                            extra_args=b.extra_args)
+                            extra_args=b.extra_args, hide_window=b.hide_window)
     ctl.video_timeout = b.video_timeout
     ctl.controllable = True
     return ctl
@@ -360,7 +363,11 @@ class Recorder:
             if found:
                 break
             self._sleep(0.5)
-        if found and b.send_to_back:
+        if found and url and b.hide_window:
+            # 화면 밖으로 보내고 작업표시줄에서도 숨김 (캡처는 유지)
+            self.win.hide_offscreen(found.hwnd)
+            self.win.focus(prev_focus)
+        elif found and b.send_to_back:
             # 녹화 창은 뒤로, 포커스는 하던 작업으로 (PC 작업 방해 X)
             self.win.send_to_back(found.hwnd)
             self.win.focus(prev_focus)
@@ -546,6 +553,8 @@ class Recorder:
             self.event("녹화 창이 닫혔습니다", "error")
         elif self.win.is_minimized(w.hwnd):
             self.win.restore_behind(w.hwnd)
+            if self.cfg.browser.hide_window:
+                self.win.hide_offscreen(w.hwnd)
             self.event("녹화 창이 최소화되어 맨 뒤에 다시 띄웠습니다")
 
     # ---- 격리 점검 ---------------------------------------------------

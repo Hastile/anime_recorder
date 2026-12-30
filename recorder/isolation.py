@@ -61,6 +61,18 @@ def find_browser(preferred: str = "") -> str | None:
     return None
 
 
+# 화면 밖 좌표. 최소화/SW_HIDE는 OBS 캡처 프레임을 멈추므로 쓰지 않는다.
+# 창은 보이는 상태(DWM 합성 유지)인 채 모니터 영역 밖에만 둔다.
+OFFSCREEN_POSITION = [-32000, -32000]
+
+
+def effective_position(position: list[int] | None, hide_window: bool) -> list[int] | None:
+    """hide_window면 명시 좌표보다 화면 밖 배치를 우선한다."""
+    if hide_window:
+        return list(OFFSCREEN_POSITION)
+    return position
+
+
 def build_browser_cmd(exe: str, profile_dir: Path, url: str, *, app_mode: bool = True,
                       size: list[int] | None = None, position: list[int] | None = None,
                       extra: list[str] | None = None) -> list[str]:
@@ -170,6 +182,8 @@ class WindowControl:
             "GetWindowTextW": (I, [H, wintypes.LPWSTR, I]),
             "GetClassNameW": (I, [H, wintypes.LPWSTR, I]),
             "GetWindowRect": (B, [H, ctypes.POINTER(wintypes.RECT)]),
+            "GetWindowLongPtrW": (ctypes.c_ssize_t, [H, I]),
+            "SetWindowLongPtrW": (ctypes.c_ssize_t, [H, I, ctypes.c_ssize_t]),
         }
         for name, (res, args) in sigs.items():
             fn = getattr(self.user32, name)
@@ -234,6 +248,22 @@ class WindowControl:
         if self.ok:
             # HWND_BOTTOM=1, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE
             self.user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
+    def hide_offscreen(self, hwnd: int) -> None:
+        """창을 화면 밖으로 보내고 작업표시줄/Alt-Tab에서 숨긴다.
+
+        최소화나 SW_HIDE가 아니므로 DWM 합성과 OBS 윈도우 캡처는 유지된다.
+        포커스는 가져가지 않는다.
+        """
+        if not self.ok:
+            return
+        u = self.user32
+        GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x00000080, 0x00040000
+        ex = u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        # HWND_BOTTOM=1, SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED
+        u.SetWindowPos(hwnd, 1, OFFSCREEN_POSITION[0], OFFSCREEN_POSITION[1],
+                       0, 0, 0x0001 | 0x0010 | 0x0020)
 
     def restore_behind(self, hwnd: int) -> None:
         """최소화된 창을 포커스를 뺏지 않고 맨 뒤에 복원."""

@@ -18,7 +18,7 @@ import threading
 from concurrent.futures import Future
 from pathlib import Path
 
-from .isolation import ANTI_THROTTLE_ARGS
+from .isolation import ANTI_THROTTLE_ARGS, effective_position
 from .audio import SILENCE
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ _APPLY_FILL = """(el, css) => {
 class BrowserController:
     def __init__(self, executable: str | None, profile_dir: Path, *, size: list[int] | None = None,
                  position: list[int] | None = None, extra_args: list[str] | None = None,
-                 headless: bool = False):
+                 headless: bool = False, hide_window: bool = False):
         self.video_selector = "video"
         self.video_timeout = 20
         self.audio = None
@@ -69,6 +69,7 @@ class BrowserController:
         self.profile_dir = Path(profile_dir)
         self.size = size
         self.position = position
+        self.hide_window = hide_window
         self.extra_args = extra_args or []
         self.headless = headless
         self._q: queue.Queue = queue.Queue()
@@ -105,7 +106,7 @@ class BrowserController:
         except Exception:  # noqa: BLE001
             return False
 
-    def _launch(self, url: str):
+    def _launch(self, url: str, *, visible: bool = False):
         from playwright.sync_api import sync_playwright
 
         if self._pw is None:
@@ -113,8 +114,9 @@ class BrowserController:
         args = [a for a in ANTI_THROTTLE_ARGS if not a.startswith("--no-first-run")] + ["--no-first-run"]
         if self.size:
             args.append(f"--window-size={self.size[0]},{self.size[1]}")
-        if self.position:
-            args.append(f"--window-position={self.position[0]},{self.position[1]}")
+        pos = self.position if visible else effective_position(self.position, self.hide_window)
+        if pos:
+            args.append(f"--window-position={pos[0]},{pos[1]}")
         args += self.extra_args
         # --app: 주소창/탭 없는 창 → 녹화 화면이 깔끔
         args.append(f"--app={url}")
@@ -148,7 +150,8 @@ class BrowserController:
     def prepare_mixer(self):
         def go():
             self._close_ctx()
-            self._launch("about:blank")
+            # 볼륨 믹서 설정은 눈으로 확인해야 하므로 이 창만 화면에 띄운다
+            self._launch("about:blank", visible=True)
             self._page.goto("about:blank")
             self._page.evaluate("document.title = 'Anime Recorder · Windows 볼륨 믹서 설정'")
             self._page.evaluate(SILENCE)

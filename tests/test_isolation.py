@@ -4,7 +4,8 @@ import pytest
 
 from recorder.config import Config
 from recorder.core import Recorder
-from recorder.isolation import BrowserWindow, build_browser_cmd, check_obs_setup, obs_window_string
+from recorder.isolation import (OFFSCREEN_POSITION, BrowserWindow, build_browser_cmd,
+                                check_obs_setup, effective_position, obs_window_string)
 from recorder.obs import FakeObs
 
 from recorder.demo import FakePlayer
@@ -28,6 +29,9 @@ class FakeWindows:
 
     def send_to_back(self, hwnd):
         self.calls.append(("back", hwnd))
+
+    def hide_offscreen(self, hwnd):
+        self.calls.append(("hide", hwnd))
 
     def focus(self, hwnd):
         self.calls.append(("focus", hwnd))
@@ -156,3 +160,38 @@ def test_recorder_preserves_profile_extensions_and_popup_blocking(tmp_path, monk
         assert flag in options["ignore_default_args"]
         assert flag not in options["args"]
     assert options["chromium_sandbox"] and "--start-fullscreen" in options["args"]
+
+
+def test_hide_window_defaults_off_and_offscreen_position():
+    assert Config().browser.hide_window is False  # 기존 사용자 동작 유지
+    assert effective_position([1920, 0], False) == [1920, 0]
+    assert effective_position([1920, 0], True) == OFFSCREEN_POSITION
+    assert effective_position(None, True) == OFFSCREEN_POSITION
+
+
+def test_hide_window_sends_browser_offscreen(env):
+    rec, obs, win = env
+    rec.cfg.browser.hide_window = True
+    rec.start(url="https://example.com/ep3")
+    assert ("hide", 200) in win.calls and ("back", 200) not in win.calls
+    assert win.fg == 111  # 포커스는 하던 작업으로 복귀
+    # 최소화돼도 복원 후 다시 화면 밖으로
+    win.minimized.add(200)
+    rec.tick()
+    assert win.calls[-2:] == [("restore", 200), ("hide", 200)]
+
+
+def test_browser_launch_offscreen_but_mixer_visible(tmp_path):
+    from unittest.mock import Mock
+
+    from recorder.browser import BrowserController
+
+    ctl = BrowserController("msedge.exe", tmp_path / "browser-profile", hide_window=True)
+    ctl._pw = Mock()
+    ctl._pick_page = lambda url: None
+    ctl._launch("about:blank")
+    args = ctl._pw.chromium.launch_persistent_context.call_args[1]["args"]
+    assert f"--window-position={OFFSCREEN_POSITION[0]},{OFFSCREEN_POSITION[1]}" in args
+    ctl._launch("about:blank", visible=True)  # 볼륨 믹서 설정 창은 보여야 함
+    args = ctl._pw.chromium.launch_persistent_context.call_args[1]["args"]
+    assert not any(a.startswith("--window-position=") for a in args)

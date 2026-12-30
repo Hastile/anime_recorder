@@ -33,6 +33,9 @@ fill_video = true
 video_timeout = 20
 # 창을 띄운 뒤 맨 뒤로 보내고, 작업하던 창으로 포커스를 돌려줍니다
 send_to_back = true
+# 전용 창을 화면 밖에 띄우고 작업표시줄에서도 숨깁니다. 켜지는 연출이 눈에 걸리면 true로.
+# OBS 윈도우 캡처는 그대로 됩니다 (최소화/SW_HIDE가 아님). 볼륨 믹서 설정 창은 예외로 보입니다.
+hide_window = false
 # 녹화가 끝나면 녹화용 창 닫기 (다음 화 자동재생 방지)
 close_on_stop = true
 extra_args = []

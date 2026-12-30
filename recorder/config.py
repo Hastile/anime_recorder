@@ -44,6 +44,8 @@ class BrowserConfig:
     video_timeout: float = 20.0
     # 창을 띄운 뒤 맨 뒤로 보내고 하던 창으로 포커스를 돌려줌
     send_to_back: bool = True
+    # 전용 창을 화면 밖에 띄워 눈에 안 띄게 함 (OBS 창 캡처는 유지, 최소화/숨김 아님)
+    hide_window: bool = False
     # 녹화가 끝나면 녹화용 창 닫기 (다음 화 자동재생 방지)
     close_on_stop: bool = True
     extra_args: list[str] = field(default_factory=list)
